@@ -34,7 +34,7 @@ LOCAL_CFLAGS    := $(COREFLAGS)
 LOCAL_CONLYFLAGS := -std=gnu99
 LOCAL_CPPFLAGS  := $(JIT_CPPFLAGS)
 LOCAL_LDFLAGS   := -Wl,-version-script=$(CORE_DIR)/libretro/link.T
-LOCAL_LDLIBS    := -lz
+LOCAL_LDLIBS    := -lz -llog
 LOCAL_DISABLE_FORMAT_STRING_CHECKS := true
 LOCAL_ARM_MODE  := arm
 include $(BUILD_SHARED_LIBRARY)

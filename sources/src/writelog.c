@@ -67,6 +67,9 @@ void write_log (const char *fmt, ...)
 #endif
 
 #ifdef JIT
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 void jit_abort (const char *fmt, ...)
 {
 	/* stderr is not usable in the libretro core: log through write_log() */
@@ -76,6 +79,9 @@ void jit_abort (const char *fmt, ...)
 	vsnprintf (buf, sizeof buf, fmt, ap);
 	va_end (ap);
 	write_log ("%s\n", buf);
+#ifdef __ANDROID__
+	__android_log_write (ANDROID_LOG_FATAL, "PUAE-JIT", buf);
+#endif
 	abort ();
 }
 #endif
