@@ -337,6 +337,24 @@ CXXFLAGS += -DUAE -MMD
 
 include Makefile.common
 
+# ---------------------------------------------------------------------------
+# Experimental x86-64 JIT:  make HAVE_JIT=1   (then enable the "puae_jit" option)
+#
+# The JIT code cache is allocated within +-2GB of the core so that calls and
+# data accesses can use 32-bit relative offsets; some emulator tables are kept
+# below 2GB (see memory.c and jit/compemu_support.cpp).
+# Without HAVE_JIT=1 nothing of this is compiled.
+# ---------------------------------------------------------------------------
+ifeq ($(HAVE_JIT),1)
+   LDFLAGS += -lm
+   CFLAGS   += -DWANT_JIT
+   CXXFLAGS += -DWANT_JIT
+   # GCC >= 13 rejects 'addrbank *addrbank' (memory.h) in C++ code
+   CXXFLAGS += $(shell echo 'int main(){}' | $(CXX) -Wno-changes-meaning -x c++ -c - -o /dev/null 2>/dev/null && echo -Wno-changes-meaning)
+   SOURCES_C += $(EMU)/vm.c $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c
+   SOURCES_CXX += $(EMU)/jit/compemu_support.cpp
+endif
+
 OBJECTS     += $(SOURCES_C:.c=.o) $(SOURCES_CXX:.cpp=.o) $(SOURCES_ASM:.S=.o)
 
 OBJDIR      := build

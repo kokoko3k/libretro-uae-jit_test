@@ -112,7 +112,7 @@ MIDFUNC(0,duplicate_carry,(void))
 {
 	evict(FLAGX);
 	make_flags_live_internal();
-	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem, NATIVE_CC_CS);
+	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem + (FLAGBIT_X >> 3), NATIVE_CC_CS); /* X lives at bit FLAGBIT_X of regflags.x */
 	log_vwrite(FLAGX);
 }
 
@@ -203,7 +203,7 @@ MIDFUNC(6, setcc_for_cntzero, (RR4 /* cnt */, RR4 data, RR4 odata, int obit, int
 	*branchadd2 = JITPTR get_target() - (JITPTR branchadd2 + 1);
 	raw_popfl();
 	// Execute "duplicate_carry()"
-	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem, NATIVE_CC_CS);
+	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem + (FLAGBIT_X >> 3), NATIVE_CC_CS); /* X lives at bit FLAGBIT_X of regflags.x */
 	log_vwrite(FLAGX);
 	raw_jmp_b_oponly();
 	branchadd3 = get_target();
@@ -342,7 +342,7 @@ MIDFUNC(2,bts_l_rr,(RW4 r, RR4 b))
 	unlock2(b);
 }
 
-MIDFUNC(2,mov_l_rm,(W4 d, IMM s))
+MIDFUNC(2,mov_l_rm,(W4 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,4);
@@ -359,25 +359,25 @@ MIDFUNC(1,call_r,(RR4 r)) /* Clobbering is implicit */
 	unlock2(r);
 }
 
-MIDFUNC(2,sub_l_mi,(IMM d, IMM s))
+MIDFUNC(2,sub_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_SUB;
 	raw_sub_l_mi(d,s) ;
 }
 
-MIDFUNC(2,mov_l_mi,(IMM d, IMM s))
+MIDFUNC(2,mov_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_l_mi(d,s) ;
 }
 
-MIDFUNC(2,mov_w_mi,(IMM d, IMM s))
+MIDFUNC(2,mov_w_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_w_mi(d,s) ;
 }
 
-MIDFUNC(2,mov_b_mi,(IMM d, IMM s))
+MIDFUNC(2,mov_b_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_b_mi(d,s) ;
@@ -813,7 +813,7 @@ MIDFUNC(2,setcc,(W1 d, IMM cc))
 	unlock2(d);
 }
 
-MIDFUNC(2,setcc_m,(IMM d, IMM cc))
+MIDFUNC(2,setcc_m,(MEMADDR d, IMM cc))
 {
 	CLOBBER_SETCC;
 	raw_setcc_m(d,cc);
@@ -831,7 +831,7 @@ MIDFUNC(3,cmov_l_rr,(RW4 d, RR4 s, IMM cc))
 	unlock2(d);
 }
 
-MIDFUNC(3,cmov_l_rm,(RW4 d, IMM s, IMM cc))
+MIDFUNC(3,cmov_l_rm,(RW4 d, MEMADDR s, IMM cc))
 {
 	CLOBBER_CMOV;
 	d=rmw(d,4,4);
@@ -1307,6 +1307,31 @@ MIDFUNC(4,mov_l_rm_indexed,(W4 d, IMM base, RR4 index, IMM factor))
 	unlock2(d);
 }
 
+#ifdef CPU_x86_64
+/* 64-bit variants, used to fetch host pointers from tables/structures */
+MIDFUNC(4,mov_q_rm_indexed,(W4 d, IMM base, RR4 index, IMM factor))
+{
+	CLOBBER_MOV;
+	index=readreg(index,4);
+	d=writereg(d,4);
+
+	raw_mov_q_rm_indexed(d,base,index,factor);
+	unlock2(index);
+	unlock2(d);
+}
+
+MIDFUNC(3,mov_q_rR,(W4 d, RR4 s, IMM offset))
+{
+	CLOBBER_MOV;
+	s=readreg(s,4);
+	d=writereg(d,4);
+
+	raw_mov_q_rR(d,s,offset);
+	unlock2(d);
+	unlock2(s);
+}
+#endif
+
 /* read the long at the address contained in s+offset and store in d */
 MIDFUNC(3,mov_l_rR,(W4 d, RR4 s, IMM offset))
 {
@@ -1680,7 +1705,7 @@ MIDFUNC(2,mov_l_rr,(W4 d, RR4 s))
 	unlock2(s);
 }
 
-MIDFUNC(2,mov_l_mr,(IMM d, RR4 s))
+MIDFUNC(2,mov_l_mr,(MEMADDR d, RR4 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_l_mi)(d,live.state[s].val);
@@ -1694,7 +1719,7 @@ MIDFUNC(2,mov_l_mr,(IMM d, RR4 s))
 }
 
 
-MIDFUNC(2,mov_w_mr,(IMM d, RR2 s))
+MIDFUNC(2,mov_w_mr,(MEMADDR d, RR2 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_w_mi)(d,(uae_u16)live.state[s].val);
@@ -1707,7 +1732,7 @@ MIDFUNC(2,mov_w_mr,(IMM d, RR2 s))
 	unlock2(s);
 }
 
-MIDFUNC(2,mov_w_rm,(W2 d, IMM s))
+MIDFUNC(2,mov_w_rm,(W2 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,2);
@@ -1716,7 +1741,7 @@ MIDFUNC(2,mov_w_rm,(W2 d, IMM s))
 	unlock2(d);
 }
 
-MIDFUNC(2,mov_b_mr,(IMM d, RR1 s))
+MIDFUNC(2,mov_b_mr,(MEMADDR d, RR1 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_b_mi)(d,(uae_u8)live.state[s].val);
@@ -1730,7 +1755,7 @@ MIDFUNC(2,mov_b_mr,(IMM d, RR1 s))
 	unlock2(s);
 }
 
-MIDFUNC(2,mov_b_rm,(W1 d, IMM s))
+MIDFUNC(2,mov_b_rm,(W1 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,1);
@@ -1763,19 +1788,19 @@ MIDFUNC(2,mov_b_ri,(W1 d, IMM s))
 	unlock2(d);
 }
 
-MIDFUNC(2,add_l_mi,(IMM d, IMM s))
+MIDFUNC(2,add_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_l_mi(d,s);
 }
 
-MIDFUNC(2,add_w_mi,(IMM d, IMM s))
+MIDFUNC(2,add_w_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_w_mi(d,s);
 }
 
-MIDFUNC(2,add_b_mi,(IMM d, IMM s))
+MIDFUNC(2,add_b_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_b_mi(d,s);
@@ -1823,7 +1848,7 @@ MIDFUNC(2,test_b_rr,(RR1 d, RR1 s))
 	unlock2(s);
 }
 
-MIDFUNC(2,test_b_mi,(IMM d, IMM s))
+MIDFUNC(2,test_b_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_TEST;
 	raw_test_b_mi(d,s);
@@ -1877,7 +1902,7 @@ MIDFUNC(2,and_b,(RW1 d, RR1 s))
 }
 
 // gb-- used for making an fpcr value in compemu_fpp.cpp
-MIDFUNC(2,or_l_rm,(RW4 d, IMM s))
+MIDFUNC(2,or_l_rm,(RW4 d, MEMADDR s))
 {
 	CLOBBER_OR;
 	d=rmw(d,4,4);
@@ -2854,18 +2879,13 @@ static inline void clflush(volatile void *__p)
 
 static inline void flush_cpu_icache(void *start, void *stop)
 {
-	mfence();
-	if (cpuinfo.x86_clflush_size != 0)
-	{
-		volatile char *vaddr = (volatile char *)(((uintptr)start / cpuinfo.x86_clflush_size) * cpuinfo.x86_clflush_size);
-		volatile char *vend = (volatile char *)((((uintptr)stop + cpuinfo.x86_clflush_size - 1) / cpuinfo.x86_clflush_size) * cpuinfo.x86_clflush_size);
-		while (vaddr < vend)
-		{
-			clflush(vaddr);
-			vaddr += cpuinfo.x86_clflush_size;
-		}
-	}
-	mfence();
+	/* x86 keeps instruction fetch coherent with stores made by the same
+	 * thread, so there is nothing to flush after patching or emitting
+	 * code. The old mfence + clflush sequence evicted the freshly written
+	 * code from the caches and made every block patch/flush very slow. */
+	UNUSED(start);
+	UNUSED(stop);
+	__asm__ __volatile__("":::"memory");
 }
 
 #else

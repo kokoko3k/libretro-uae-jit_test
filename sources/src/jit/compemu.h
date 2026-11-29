@@ -46,7 +46,14 @@ typedef uae_u32 uintptr;
 #define USE_JIT
 #endif
 
+#ifdef CPU_64_BIT
+/* host pointers are 64-bit: memory operands must not be truncated */
+#define JITPTR (uintptr)
+#define JITMEM(x) ((uintptr)(x))
+#else
 #define JITPTR (uae_u32)(uintptr)
+#define JITMEM(x) ((uae_u32)(uintptr)(x))
+#endif
 
 #ifdef USE_JIT
 
@@ -73,7 +80,24 @@ struct cpu_history {
 #ifdef UAE
 	uae_u8  specmem;
 #endif
+	/* Bytes of the instruction as they were when the interpreter executed it
+	 * while recording the block (see compile_block: the recorded run may
+	 * overwrite instructions that follow in the same block). */
+	uae_u8  ilen;
+	uae_u16 snap[5];
 };
+
+/* Remember the instruction bytes before the interpreter executes the instruction
+ * at h->location, and its length afterwards (pc_p is the PC after execution). */
+static inline void jit_snap_begin(struct cpu_history *h)
+{
+	memcpy(h->snap, h->location, sizeof h->snap);
+}
+static inline void jit_snap_end(struct cpu_history *h, const void *pc_p_after)
+{
+	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
+	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
+}
 
 union cacheline {
 	cpuop_func *handler;
@@ -148,7 +172,9 @@ union cacheline {
 #define USE_DATA_BUFFER
 #define N_REGS 13  /* really 16, but 13 to 15 are SP, LR, PC */
 #else
-#if defined(CPU_x86_64)
+#if defined(CPU_arm64)
+#define N_REGS 16 /* x0-x15; x16/x17 are scratch, x18+ untouched */
+#elif defined(CPU_x86_64)
 #define N_REGS 16 /* really only 15, but they are numbered 0-3,5-15 */
 #else
 #define N_REGS 8  /* really only 7, but they are numbered 0,1,2,3,5,6,7 */
@@ -348,6 +374,11 @@ typedef struct {
 extern int touchcnt;
 
 #define IMM  uae_s32
+#ifdef CPU_64_BIT
+#define MEMADDR uintptr
+#else
+#define MEMADDR uae_s32
+#endif
 #define RR1  uae_u32
 #define RR2  uae_u32
 #define RR4  uae_u32
@@ -363,9 +394,15 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
+#ifdef CPU_64_BIT
+#define MEMR uintptr
+#define MEMW uintptr
+#define MEMRW    uintptr
+#else
 #define MEMR uae_u32
 #define MEMW uae_u32
 #define MEMRW    uae_u32
+#endif
 #define MEMPTR   uintptr
 #define MEMPTRR  MEMPTR
 #define MEMPTRW  MEMPTR
@@ -392,7 +429,7 @@ extern int touchcnt;
 #endif
 #endif
 
-#if defined(CPU_i386) || defined(CPU_x86_64)
+#if defined(CPU_i386) || defined(CPU_x86_64) || defined(CPU_arm64)
 #include "compemu_midfunc_x86.h"
 #endif
 
@@ -428,9 +465,17 @@ void compemu_exc_make_frame(int format, int sr, int currpc, int nr, int tmp);
 void compemu_bkpt(void);
 extern bool disasm_this_inst;
 
-#define comp_get_ibyte(o) do_get_mem_byte((uae_u8 *)(comp_pc_p + (o) + 1))
-#define comp_get_iword(o) do_get_mem_word((uae_u16 *)(comp_pc_p + (o)))
-#define comp_get_ilong(o) do_get_mem_long((uae_u32 *)(comp_pc_p + (o)))
+/* Immediates/displacements read here are baked into the generated code, so
+ * they are remembered (see compile_block) and re-checked against memory each
+ * time the block is entered: this lets the JIT cope with self-modifying code
+ * that patches operands in RAM without flushing the CPU cache. */
+extern void jit_note_code_bytes(const void *p, int size);
+static inline uae_u8 jit_comp_get_ibyte(uae_u8 *p) { jit_note_code_bytes(p - 1, 2); return do_get_mem_byte(p); }
+static inline uae_u16 jit_comp_get_iword(uae_u16 *p) { jit_note_code_bytes(p, 2); return do_get_mem_word(p); }
+static inline uae_u32 jit_comp_get_ilong(uae_u32 *p) { jit_note_code_bytes(p, 4); return do_get_mem_long(p); }
+#define comp_get_ibyte(o) jit_comp_get_ibyte((uae_u8 *)(comp_pc_p + (o) + 1))
+#define comp_get_iword(o) jit_comp_get_iword((uae_u16 *)(comp_pc_p + (o)))
+#define comp_get_ilong(o) jit_comp_get_ilong((uae_u32 *)(comp_pc_p + (o)))
 
 struct blockinfo_t;
 

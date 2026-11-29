@@ -107,7 +107,11 @@ static int bogomem_aliasing;
 /* The address space setting used during the last reset.  */
 static bool last_address_space_24;
 
+#ifdef JIT
+addrbank **mem_banks;
+#else
 addrbank *mem_banks[MEMORY_BANKS];
+#endif
 
 /* This has two functions. It either holds a host address that, when added
 to the 68k address, gives the host address corresponding to that 68k
@@ -115,7 +119,29 @@ address (in which case the value in this array is even), OR it holds the
 same value as mem_banks, for those banks that have baseaddr==0. In that
 case, bit 0 is set (the memory access routines will take care of it).  */
 
+#ifdef JIT
+uae_u8 **baseaddr;
+
+#include "uae/vm.h"
+/* JIT generated code reaches these tables through 32-bit absolute addresses,
+ * which is impossible for static data of a position independent shared
+ * object. Allocate them below 2GB before anything uses them. */
+static void __attribute__((constructor)) alloc_low_bank_tables(void)
+{
+	mem_banks = (addrbank **) uae_vm_alloc(MEMORY_BANKS * sizeof(addrbank *), UAE_VM_32BIT, UAE_VM_READ_WRITE);
+	baseaddr = (uae_u8 **) uae_vm_alloc(MEMORY_BANKS * sizeof(uae_u8 *), UAE_VM_32BIT, UAE_VM_READ_WRITE);
+#ifdef CPU_64_BIT
+	if (!mem_banks || !baseaddr || (uintptr_t) mem_banks > 0x7fffffffUL || (uintptr_t) baseaddr > 0x7fffffffUL) {
+#else
+	if (!mem_banks || !baseaddr) {
+#endif
+		write_log("JIT: can't allocate bank tables below 2GB\n");
+		abort();
+	}
+}
+#else
 uae_u8 *baseaddr[MEMORY_BANKS];
+#endif
 
 #ifdef NO_INLINE_MEMORY_ACCESS
 __inline__ uae_u32 longget (uaecptr addr)

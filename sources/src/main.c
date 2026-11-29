@@ -1243,6 +1243,7 @@ static int real_main2 (int argc, TCHAR **argv)
 	compiler_init();
 #endif
 #ifdef NATMEM_OFFSET
+	preinit_shm ();
 	if (!init_shm ()) {
 		if (currprefs.start_gui)
 			uae_restart(&currprefs, -1, NULL);

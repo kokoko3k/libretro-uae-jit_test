@@ -79,7 +79,13 @@ extern int uae_boot_rom_size;
 extern uaecptr rtarea_base;
 extern uaecptr uaeboard_base;
 
+#ifdef JIT
+/* The x86-64 JIT addresses these tables with 32-bit absolute addresses:
+ * they are allocated in the low 2GB (see memory.c). */
+extern uae_u8 **baseaddr;
+#else
 extern uae_u8* baseaddr[];
+#endif
 
 #define CACHE_ENABLE_DATA 0x01
 #define CACHE_ENABLE_DATA_BURST 0x02
@@ -494,11 +500,12 @@ extern addrbank *get_sub_bank(uaecptr *addr);
 
 #define bankindex(addr) (((uaecptr)(addr)) >> 16)
 
-extern addrbank *mem_banks[MEMORY_BANKS];
-
 #ifdef JIT
-extern uae_u8 *baseaddr[MEMORY_BANKS];
+extern addrbank **mem_banks;
+#else
+extern addrbank *mem_banks[MEMORY_BANKS];
 #endif
+
 
 #define get_mem_bank(addr) (*mem_banks[bankindex(addr)])
 extern addrbank *get_mem_bank_real(uaecptr);

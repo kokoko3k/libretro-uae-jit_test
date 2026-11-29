@@ -15402,7 +15402,7 @@ static uae_u32 custom_wget2(uaecptr addr, bool byte)
 	int hpos = current_hpos();
 
 	sync_copper(hpos);
-	v = custom_wget_1 (hpos, addr, 0, byte);
+	v = custom_wget_1 (hpos, addr, 0, byte); JIT_IO_CYCLES();
 #ifdef ACTION_REPLAY
 #ifdef ACTION_REPLAY_COMMON
 	addr &= 0x1fe;

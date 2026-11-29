@@ -177,7 +177,7 @@ static void *uae_vm_alloc_with_flags(uae_u32 size, int flags, int protect)
 			p += 32 * 1024 * 1024;
 			step = 1024 * 1024;
 		}
-#ifdef HAVE_MAP_32BIT
+#if defined(HAVE_MAP_32BIT) && !defined(_WIN32)
 		address = mmap(0, size, mmap_prot, mmap_flags | MAP_32BIT, -1, 0);
 		if (address == MAP_FAILED) {
 			address = NULL;

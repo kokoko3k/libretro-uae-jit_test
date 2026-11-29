@@ -150,13 +150,7 @@ SOURCES_C += \
 	$(EMU)/softfloat/softfloat_decimal.c \
 	$(EMU)/softfloat/softfloat_fpsp.c
 
-#SOURCES_C += \
-#	$(EMU)/jit/compemu.c \
-#	$(EMU)/jit/compemu_fpp.c \
-#	$(EMU)/jit/compstbl.c
-#
-#SOURCES_CXX += \
-#	$(EMU)/jit/compemu_support.cpp
+# JIT sources are added by the Makefile when HAVE_JIT=1
 
 SOURCES_C += \
 	$(RETRODEP)/gui.c \

@@ -1029,16 +1029,29 @@ genmovemle(uae_u16 opcode)
 		default: assert(0);
 		}
 	} else {  /* Pre-decrement */
+		comprintf("\tint orig=scratchie++;\n\tmov_l_rr(orig,8+dstreg);\n");
 		comprintf("\tfor (i=0;i<16 && mask;i++) {\n"
 			"\t\tif ((mask>>i)&1) {\n");
 		switch (table68k[opcode].size) {
 		case sz_long:
 			comprintf("\t\t\tsub_l_ri(srca,4);\n"
-				"\t\t\twritelong(srca,15-i,scratchie);\n");
+				"\t\t\tif (15-i == 8+dstreg) {\n"
+				"\t\t\t\tint t2=scratchie++;\n"
+				"\t\t\t\tmov_l_rr(t2,orig);\n"
+				"\t\t\t\tsub_l_ri(t2,4);\n"
+				"\t\t\t\twritelong(srca,t2,scratchie);\n"
+				"\t\t\t} else\n"
+				"\t\t\t\twritelong(srca,15-i,scratchie);\n");
 			break;
 		case sz_word:
 			comprintf("\t\t\tsub_l_ri(srca,2);\n"
-				"\t\t\twriteword(srca,15-i,scratchie);\n");
+				"\t\t\tif (15-i == 8+dstreg) {\n"
+				"\t\t\t\tint t2=scratchie++;\n"
+				"\t\t\t\tmov_l_rr(t2,orig);\n"
+				"\t\t\t\tsub_l_ri(t2,2);\n"
+				"\t\t\t\twriteword(srca,t2,scratchie);\n"
+				"\t\t\t} else\n"
+				"\t\t\t\twriteword(srca,15-i,scratchie);\n");
 			break;
 		default: assert(0);
 		}

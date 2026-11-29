@@ -1807,7 +1807,7 @@ void set_cpu_caches (bool flush)
 #ifdef JIT
 	if (currprefs.cachesize) {
 		if (currprefs.cpu_model < 68040) {
-			set_cache_state (regs.cacr & 1);
+			set_cache_state (1); /* keep the JIT active even if the program turns the CPU cache off */
 			if (regs.cacr & 0x08) {
 				flush_icache (3);
 			}
@@ -5545,7 +5545,7 @@ void exec_nostats (void)
 
 		(*cpufunctbl[r->opcode])(r->opcode);
 
-		cpu_cycles = 4 * CYCLE_UNIT; // adjust_cycles(cpu_cycles);
+		cpu_cycles = adjust_cycles(4 * CYCLE_UNIT);
 
 		if (!currprefs.cpu_thread) {
 			do_cycles (cpu_cycles);
@@ -5565,7 +5565,7 @@ void execute_normal(void)
 {
 	struct regstruct *r = &regs;
 	int blocklen;
-	cpu_history pc_hist[MAXRUN];
+	struct cpu_history pc_hist[MAXRUN];
 	int total_cycles;
 
 	if (check_for_cache_miss ())
@@ -5580,13 +5580,13 @@ void execute_normal(void)
 		r->opcode = get_jit_opcode();
 
 		special_mem = special_mem_default;
-		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
+		pc_hist[blocklen].location = (uae_u16*)r->pc_p; jit_snap_begin(&pc_hist[blocklen]);
 
-		(*cpufunctbl[r->opcode])(r->opcode);
+		(*cpufunctbl[r->opcode])(r->opcode); jit_snap_end(&pc_hist[blocklen], r->pc_p);
 	
-		cpu_cycles = 4 * CYCLE_UNIT;
-
-//		cpu_cycles = adjust_cycles(cpu_cycles);
+		/* scale the cycles of the instruction by the CPU speed setting,
+		 * like exec_nostats () does */
+		cpu_cycles = adjust_cycles(4 * CYCLE_UNIT);
 		if (!currprefs.cpu_thread) {
 			do_cycles (cpu_cycles);
 		}
@@ -5658,10 +5658,10 @@ static void m68k_run_jit(void)
 #endif
 			for (;;) {
 				((compiled_handler*)(pushall_call_handler))();
-				/* Whenever we return from that, we should check spcflags */
+				if (regs.stopped) jit_wait_stopped(); /* we return from that: check spcflags */
 				check_uae_int_request();
 				if (regs.spcflags) {
-					if (do_specialties(0)) {
+					if (do_specialties(1 << 24)) {
 						STOPTRY;
 						return;
 					}
@@ -10375,3 +10375,40 @@ void dfc_nommu_put_long(uaecptr addr, uae_u32 v)
 		x_put_long(addr, v);
 	ismoves_nommu = false;
 }
+
+#ifdef JIT
+/* While the CPU is stopped, STOP is executed again and again (every 4
+ * cycles) and only the chipset can end it. In the JIT that is a trip through
+ * the interpreter each time: instead let the chipset run up to its next
+ * event, until an interrupt (or anything else needing the CPU) shows up. */
+void jit_wait_stopped(void)
+{
+	if (currprefs.cpu_thread || m68k_interrupt_delay || m68k_accurate_ipl || regs.t0 || regs.t1 || regs.m)
+		return;
+	for (;;) {
+		if (uae_interrupt || uae_int_requested)
+			check_uae_int_request();
+		if (!regs.stopped || (regs.spcflags & ~(SPCFLAG_INT | SPCFLAG_DOINT | SPCFLAG_COPPER | SPCFLAG_BLTNASTY)))
+			return;
+		if (regs.ipl_pin > regs.intmask || (regs.ipl_pin == 7 && regs.lastipl < 7))
+			return;
+		if (regs.spcflags & SPCFLAG_COPPER) {
+			cycles_do_special();
+			do_cycles(4 * cpucycleunit);
+			if (regs.spcflags & SPCFLAG_COPPER)
+				do_copper();
+		} else {
+			/* use up the rest of the slice: it ends at the next event */
+			do_cycles(pissoff > 0 ? pissoff + 1 : 1);
+		}
+	}
+}
+#endif
+
+#ifdef JIT
+/* extra bus time charged for chipset register reads done by compiled code */
+void jit_io_cycles(void)
+{
+	do_extra_cycles(adjust_cycles(64 * CYCLE_UNIT));
+}
+#endif

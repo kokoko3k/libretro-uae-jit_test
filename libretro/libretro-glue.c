@@ -847,7 +847,12 @@ void unlockscr(struct vidbuffer *vb, int y_start, int y_end)
 
    /* Flag that we should end the frame, return out of retro_run */
    libretro_frame_end = true;
+#ifdef JIT
+   /* cleared by do_specialties(): a flag that stays set keeps the JIT out of compiled code */
+   set_special(SPCFLAG_BRK);
+#else
    set_special(1);
+#endif
 
    if (lightpen_enabled)
       retro_lightpen_update();

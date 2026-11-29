@@ -1,6 +1,55 @@
 #ifndef UAE_SYSCONFIG_H
 #define UAE_SYSCONFIG_H
 
+/*
+ * JIT (experimental, x86-64 and x86-32). Build with "make HAVE_JIT=1".
+ * See the notes in Makefile about the current limitations.
+ */
+#if defined(WANT_JIT) && defined(__x86_64__)
+#define JIT /* JIT compiler support */
+#define NATMEM_OFFSET natmem_offset
+#define CPU_x86_64 1
+#define CPU_64_BIT 1
+#define X86_64_ADDRESSING 1
+#define X86_ASSEMBLY 1
+#define X86_64_ASSEMBLY 1
+#define HAVE_MAP_32BIT 1
+#define SAHF_SETO_PROFITABLE 1
+#define OPTIMIZED_FLAGS 1
+#define NOFLAGS_SUPPORT_GENCOMP 1
+#define HAVE_SYS_MMAN_H 1
+#define HAVE_MMAN 1
+#ifdef __linux__
+#define HAVE_STRUCT_UCONTEXT_UC_MCONTEXT_GREGS 1 /* SIGSEGV handler for direct memory access */
+#endif
+#endif
+
+#if defined(WANT_JIT) && defined(__i386__)
+#define JIT /* JIT compiler support */
+#define NATMEM_OFFSET natmem_offset
+#define CPU_i386 1
+#ifdef __linux__
+#define HAVE_FUNC_ATTRIBUTE_REGPARM 1
+#define HAVE_STRUCT_UCONTEXT_UC_MCONTEXT_GREGS 1 /* SIGSEGV handler for direct memory access */
+#endif
+#define X86_ASSEMBLY 1
+#define SAHF_SETO_PROFITABLE 1
+#define OPTIMIZED_FLAGS 1
+#define NOFLAGS_SUPPORT_GENCOMP 1
+#define HAVE_SYS_MMAN_H 1
+#define HAVE_MMAN 1
+#endif
+
+#if defined(WANT_JIT) && defined(__aarch64__)
+#define JIT /* JIT compiler support (experimental AArch64 backend) */
+#define NATMEM_OFFSET natmem_offset
+#define CPU_arm64 1
+#define CPU_64_BIT 1
+#define NOFLAGS_SUPPORT_GENCOMP 1
+#define HAVE_SYS_MMAN_H 1
+#define HAVE_MMAN 1
+#endif
+
 #define DRIVESOUND
 #define SUPPORT_THREADS
 //#define OPTIMIZED_FLAGS
@@ -443,7 +492,7 @@
 #define SIZEOF_SHORT 2
 
 /* The size of `void *', as computed by sizeof. */
-#if defined(__SWITCH__) || defined(__x86_64__)
+#if defined(__SWITCH__) || defined(__x86_64__) || (defined(WANT_JIT) && defined(__aarch64__))
 #define SIZEOF_VOID_P 8
 #else
 #define SIZEOF_VOID_P 4

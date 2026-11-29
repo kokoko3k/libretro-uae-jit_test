@@ -205,10 +205,25 @@ static const uae_u8 need_to_preserve[]={0,0,0,1,0,1,1,1};
 #else
 #define ADDR32
 #endif
+
 #define X86_FLAT_REGISTERS		0
 #define X86_OPTIMIZE_ALU		1
 #define X86_OPTIMIZE_ROTSHI		1
 #include "codegen_x86.h"
+
+#ifdef CPU_x86_64
+/* Absolute memory operand (no base/index register). The emitted ModRM/SIB
+ * form has a sign-extended disp32; guest RAM (natmem) is mapped between 2GB
+ * and 4GB, so use a 32-bit address size (zero-extended) for those, unless
+ * the assembler will pick a RIP-relative encoding. */
+static inline void addr32_abs(uintptr a)
+{
+	if (a > 0x7fffffffUL && a <= 0xffffffffUL && !_x86_RIP_addressing_possible(a, 4))
+		emit_byte(0x67);
+}
+#else
+static inline void addr32_abs(uintptr a) { (void) a; }
+#endif
 
 #define x86_emit_byte(B)		emit_byte(B)
 #define x86_emit_word(W)		emit_word(W)
@@ -258,6 +273,7 @@ static inline void x86_64_prefix(
 #define compemu_raw_call(a)				raw_call(a)
 #define compemu_raw_cmov_l_rm_indexed(a,b,c,d,e)	raw_cmov_l_rm_indexed(a,b,c,d,e)
 #define compemu_raw_cmp_l_mi(a,b)		raw_cmp_l_mi(a,b)
+#define compemu_raw_cmp_w_mi(a,b)		raw_cmp_w_mi(a,b)
 #define compemu_raw_cmp_l_mi8(a,b)		raw_cmp_l_mi(a,b)
 #define compemu_raw_jcc_b_oponly(a)		raw_jcc_b_oponly(a)
 #define compemu_raw_jcc_l_oponly(a)		raw_jcc_l_oponly(a)
@@ -309,8 +325,10 @@ LOWFUNC(NONE,READ,1,raw_pop_l_r,(R4 r))
 LOWFUNC(NONE,READ,1,raw_pop_l_m,(MEMW d))
 {
 #if defined(CPU_x86_64)
+	addr32_abs((uintptr)d);
 	POPQm(d, X86_NOREG, X86_NOREG, 1);
 #else
+	addr32_abs((uintptr)d);
 	POPLm(d, X86_NOREG, X86_NOREG, 1);
 #endif
 }
@@ -362,27 +380,32 @@ LOWFUNC(WRITE,NONE,2,raw_sub_w_ri,(RW2 d, IMM i))
 
 LOWFUNC(NONE,READ,2,raw_mov_l_rm,(W4 d, MEMR s))
 {
-	ADDR32 MOVLmr(s, X86_NOREG, X86_NOREG, 1, d);
+	addr32_abs((uintptr)s);
+	MOVLmr(s, X86_NOREG, X86_NOREG, 1, d);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_l_mi,(MEMW d, IMM s))
+LOWFUNC(NONE,WRITE,2,raw_mov_l_mi,(MEMW d, MEMADDR s))
 {
-	ADDR32 MOVLim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVLim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_w_mi,(MEMW d, IMM s))
+LOWFUNC(NONE,WRITE,2,raw_mov_w_mi,(MEMW d, MEMADDR s))
 {
-	ADDR32 MOVWim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVWim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_b_mi,(MEMW d, IMM s))
+LOWFUNC(NONE,WRITE,2,raw_mov_b_mi,(MEMW d, MEMADDR s))
 {
-	ADDR32 MOVBim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVBim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(WRITE,RMW,2,raw_rol_b_mi,(MEMRW d, IMM i))
+LOWFUNC(WRITE,RMW,2,raw_rol_b_mi,(MEMRW d, MEMADDR i))
 {
-	ADDR32 ROLBim(i, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	ROLBim(i, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(WRITE,NONE,2,raw_rol_b_ri,(RW1 r, IMM i))
@@ -442,7 +465,8 @@ LOWFUNC(WRITE,NONE,2,raw_ror_w_ri,(RW2 r, IMM i))
 
 LOWFUNC(WRITE,READ,2,raw_or_l_rm,(RW4 d, MEMR s))
 {
-	ADDR32 ORLmr(s, X86_NOREG, X86_NOREG, 1, d);
+	addr32_abs((uintptr)s);
+	ORLmr(s, X86_NOREG, X86_NOREG, 1, d);
 }
 
 LOWFUNC(WRITE,NONE,2,raw_ror_l_ri,(RW4 r, IMM i))
@@ -560,9 +584,10 @@ LOWFUNC(READ,NONE,2,raw_setcc,(W1 d, IMM cc))
 	SETCCir(cc, d);
 }
 
-LOWFUNC(READ,WRITE,2,raw_setcc_m,(MEMW d, IMM cc))
+LOWFUNC(READ,WRITE,2,raw_setcc_m,(MEMW d, MEMADDR cc))
 {
-	ADDR32 SETCCim(cc, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	SETCCim(cc, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(READ,NONE,3,raw_cmov_l_rr,(RW4 d, R4 s, IMM cc))
@@ -708,26 +733,51 @@ LOWFUNC(NONE,READ,4,raw_mov_l_rm_indexed,(W4 d, IMM base, R4 index, IMM factor))
 	ADDR32 MOVLmr(base, X86_NOREG, index, factor, d);
 }
 
-LOWFUNC(NONE,READ,5,raw_cmov_l_rm_indexed,(W4 d, IMM base, R4 index, IMM factor, IMM cond))
+#ifdef CPU_x86_64
+/* 64-bit loads of host pointers (addrbank pointers, function pointers).
+ * No address-size prefix: the base register holds a full 64-bit pointer. */
+LOWFUNC(NONE,READ,4,raw_mov_q_rm_indexed,(W4 d, IMM base, R4 index, IMM factor))
 {
+	MOVQmr(base, X86_NOREG, index, factor, d);
+}
+
+LOWFUNC(NONE,READ,3,raw_mov_q_rR,(W4 d, R4 s, IMM offset))
+{
+	MOVQmr(offset, s, X86_NOREG, 1, d);
+}
+#endif
+
+LOWFUNC(NONE,READ,5,raw_cmov_l_rm_indexed,(W4 d, MEMADDR base, R4 index, IMM factor, IMM cond))
+{
+#ifdef CPU_x86_64
+#define CMOVIDX CMOVQmr
+#define MOVIDX MOVQmr
+#else
+#define CMOVIDX CMOVLmr
+#define MOVIDX MOVLmr
+#endif
+	addr32_abs((uintptr)base);
 	if (have_cmov)
-		ADDR32 CMOVLmr(cond, base, X86_NOREG, index, factor, d);
+		CMOVIDX(cond, base, X86_NOREG, index, factor, d);
 	else { /* replacement using branch and mov */
 		uae_s8 *target_p = (uae_s8 *)x86_get_target() + 1;
 		JCCSii(cond^1, 0);
-		ADDR32 MOVLmr(base, X86_NOREG, index, factor, d);
+		addr32_abs((uintptr)base);
+		MOVIDX(base, X86_NOREG, index, factor, d);
 		*target_p = JITPTR x86_get_target() - (JITPTR target_p + 1);
 	}
 }
 
-LOWFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, IMM mem, IMM cond))
+LOWFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, MEMADDR mem, IMM cond))
 {
-	if (have_cmov)
+	if (have_cmov) {
+		addr32_abs((uintptr)mem);
 		CMOVLmr(cond, mem, X86_NOREG, X86_NOREG, 1, d);
-	else { /* replacement using branch and mov */
+	} else { /* replacement using branch and mov */
 		uae_s8 *target_p = (uae_s8 *)x86_get_target() + 1;
 		JCCSii(cond^1, 0);
-		ADDR32 MOVLmr(mem, X86_NOREG, X86_NOREG, 1, d);
+		addr32_abs((uintptr)mem);
+		MOVLmr(mem, X86_NOREG, X86_NOREG, 1, d);
 		*target_p = JITPTR x86_get_target() - (JITPTR target_p + 1);
 	}
 }
@@ -842,35 +892,49 @@ LOWFUNC(NONE,NONE,2,raw_mov_l_rr,(W4 d, R4 s))
 	MOVLrr(s, d);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_l_mr,(IMM d, R4 s))
+LOWFUNC(NONE,WRITE,2,raw_mov_l_mr,(MEMADDR d, R4 s))
 {
-	ADDR32 MOVLrm(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVLrm(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_w_mr,(IMM d, R2 s))
+LOWFUNC(NONE,WRITE,2,raw_mov_w_mr,(MEMADDR d, R2 s))
 {
-	ADDR32 MOVWrm(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVWrm(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, IMM s))
+LOWFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, MEMADDR s))
 {
-	ADDR32 MOVWmr(s, X86_NOREG, X86_NOREG, 1, d);
+	addr32_abs((uintptr)s);
+	MOVWmr(s, X86_NOREG, X86_NOREG, 1, d);
 }
 
-LOWFUNC(NONE,WRITE,2,raw_mov_b_mr,(IMM d, R1 s))
+LOWFUNC(NONE,WRITE,2,raw_mov_b_mr,(MEMADDR d, R1 s))
 {
-	ADDR32 MOVBrm(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	MOVBrm(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, IMM s))
+LOWFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, MEMADDR s))
 {
-	ADDR32 MOVBmr(s, X86_NOREG, X86_NOREG, 1, d);
+	addr32_abs((uintptr)s);
+	MOVBmr(s, X86_NOREG, X86_NOREG, 1, d);
 }
 
 LOWFUNC(NONE,NONE,2,raw_mov_l_ri,(W4 d, IMM s))
 {
 	MOVLir(s, d);
 }
+
+#ifdef CPU_x86_64
+static inline void raw_mov_q_ri(int d, uintptr s)
+{
+	MOVQir(s, d);
+}
+#else
+#define raw_mov_q_ri(d,s) raw_mov_l_ri(d,s)
+#endif
 
 LOWFUNC(NONE,NONE,2,raw_mov_w_ri,(W2 d, IMM s))
 {
@@ -882,24 +946,28 @@ LOWFUNC(NONE,NONE,2,raw_mov_b_ri,(W1 d, IMM s))
 	MOVBir(s, d);
 }
 
-LOWFUNC(RMW,RMW,2,raw_adc_l_mi,(MEMRW d, IMM s))
+LOWFUNC(RMW,RMW,2,raw_adc_l_mi,(MEMRW d, MEMADDR s))
 {
-	ADDR32 ADCLim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	ADCLim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(WRITE,RMW,2,raw_add_l_mi,(IMM d, IMM s)) 
+LOWFUNC(WRITE,RMW,2,raw_add_l_mi,(MEMADDR d, IMM s)) 
 {
-	ADDR32 ADDLim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	ADDLim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(WRITE,RMW,2,raw_add_w_mi,(IMM d, IMM s)) 
+LOWFUNC(WRITE,RMW,2,raw_add_w_mi,(MEMADDR d, IMM s)) 
 {
-	ADDR32 ADDWim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	ADDWim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(WRITE,RMW,2,raw_add_b_mi,(IMM d, IMM s)) 
+LOWFUNC(WRITE,RMW,2,raw_add_b_mi,(MEMADDR d, IMM s)) 
 {
-	ADDR32 ADDBim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	ADDBim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(WRITE,NONE,2,raw_test_l_ri,(R4 d, IMM i))
@@ -922,9 +990,10 @@ LOWFUNC(WRITE,NONE,2,raw_test_b_rr,(R1 d, R1 s))
 	TESTBrr(s, d);
 }
 
-LOWFUNC(WRITE,READ,2,raw_test_b_mi,(IMM d, IMM s))
+LOWFUNC(WRITE,READ,2,raw_test_b_mi,(MEMADDR d, IMM s))
 {
-	ADDR32 TESTBim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	TESTBim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(WRITE,NONE,2,raw_xor_l_ri,(RW4 d, IMM i))
@@ -1077,9 +1146,10 @@ LOWFUNC(WRITE,NONE,2,raw_cmp_w,(R2 d, R2 s))
 	CMPWrr(s, d);
 }
 
-LOWFUNC(WRITE,READ,2,raw_cmp_b_mi,(MEMR d, IMM s))
+LOWFUNC(WRITE,READ,2,raw_cmp_b_mi,(MEMR d, MEMADDR s))
 {
-	ADDR32 CMPBim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	CMPBim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(WRITE,NONE,2,raw_cmp_b_ri,(R1 d, IMM i))
@@ -1112,14 +1182,22 @@ LOWFUNC(WRITE,NONE,2,raw_xor_b,(RW1 d, R1 s))
 	XORBrr(s, d);
 }
 
-LOWFUNC(WRITE,RMW,2,raw_sub_l_mi,(MEMRW d, IMM s))
+LOWFUNC(WRITE,RMW,2,raw_sub_l_mi,(MEMRW d, MEMADDR s))
 {
-	ADDR32 SUBLim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	SUBLim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
-LOWFUNC(WRITE,READ,2,raw_cmp_l_mi,(MEMR d, IMM s))
+LOWFUNC(WRITE,READ,2,raw_cmp_l_mi,(MEMR d, MEMADDR s))
 {
-	ADDR32 CMPLim(s, d, X86_NOREG, X86_NOREG, 1);
+	addr32_abs((uintptr)d);
+	CMPLim(s, d, X86_NOREG, X86_NOREG, 1);
+}
+
+LOWFUNC(WRITE,READ,2,raw_cmp_w_mi,(MEMR d, MEMADDR s))
+{
+	addr32_abs((uintptr)d);
+	CMPWim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
 LOWFUNC(NONE,NONE,2,raw_xchg_l_rr,(RW4 r1, RW4 r2))
@@ -1183,12 +1261,13 @@ static inline void raw_jmp_m(uae_u32 base)
 
 static inline void raw_call(uae_u32 t)
 {
-	ADDR32 CALLm(t);
+	/* rel32, computed modulo 2^32: valid when the target is within +-2GB */
+	CALLm(t);
 }
 
 static inline void raw_jmp(uae_u32 t)
 {
-	ADDR32 JMPm(t);
+	JMPm(t);
 }
 
 static inline void raw_jcc_l_oponly(int cc)
@@ -1576,7 +1655,7 @@ static inline void raw_pop_preserved_regs(void) {
  *************************************************************************/
 
 #ifdef UAE
-#include "exception_handler.cpp"
+#include "exception_handler.c"
 #endif
 
 #ifdef UAE

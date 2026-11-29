@@ -48,7 +48,7 @@
  * code is not 64-bit clean and (ii) it's faster to resolve branches
  * that way.
  */
-#if !defined(CPU_i386) && !defined(CPU_x86_64) && !defined(CPU_arm)
+#if !defined(CPU_i386) && !defined(CPU_x86_64) && !defined(CPU_arm) && !defined(CPU_arm64)
 #error "Only IA-32, X86-64 and ARM v6 targets are supported with the JIT Compiler"
 #endif
 #endif
@@ -59,16 +59,49 @@
 #define USE_NORMAL_CALLING_CONVENTION 0
 
 #include "sysconfig.h"
+/* This file is C++ (it uses templates) but all the other UAE code is C.
+ * The standard C++ headers must be included *outside* extern "C", then the
+ * UAE C headers are included inside it so declarations and definitions get
+ * C linkage and match the symbols referenced by the C sources (compemu.c,
+ * newcpu.c, ...). */
+#include <string>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <cstddef>
+#include <cstdbool>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdarg>
+#include <cerrno>
+#include <cassert>
+#include <climits>
+#include <cmath>
+#include <csignal>
+#include <ctype.h>
+#include <wchar.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+extern "C" {
 #include "sysdeps.h"
+}
 
 #ifdef JIT
 
 #ifdef UAE
 #define bug write_log
+extern "C" {
 #include "options.h"
+}
+extern "C" {
 #include "events.h"
+}
+extern "C" {
 #include "uae/memory.h"
+}
+extern "C" {
 #include "custom.h"
+}
 #else
 #include "cpu_emulation.h"
 #include "main.h"
@@ -78,10 +111,16 @@
 #include "memory-uae.h"
 #include "readcpu.h"
 #endif
+extern "C" {
 #include "newcpu.h"
+}
+extern "C" {
 #include "comptbl.h"
+}
 #ifdef UAE
+extern "C" {
 #include "compemu.h"
+}
 #ifdef FSUAE
 #include "codegen_udis86.h"
 #endif
@@ -100,13 +139,17 @@ static void build_comp(void);
 #ifdef FSUAE
 #include "uae/fs.h"
 #endif
+extern "C" {
 #include "uae/log.h"
+}
 
 #if defined(__pie__) || defined (__PIE__)
 #error Position-independent code (PIE) cannot be used with JIT
 #endif
 
+extern "C" {
 #include "uae/vm.h"
+}
 #define VM_PAGE_READ UAE_VM_READ
 #define VM_PAGE_WRITE UAE_VM_WRITE
 #define VM_PAGE_EXECUTE UAE_VM_EXECUTE
@@ -127,13 +170,23 @@ static inline void *vm_acquire(size_t size, int options)
 }
 
 #define UNUSED(x)
+extern "C" {
 #include "uae.h"
+}
+extern "C" {
 #include "uae/log.h"
+}
 #define jit_log(format, ...) \
 	uae_log("JIT: " format "\n", ##__VA_ARGS__);
 #define jit_log2(format, ...)
 
+#if defined(CPU_arm64)
+/* the 64-bit base lives in a register (x28) in generated code; this value is
+ * only used for address arithmetic done by the JIT itself */
+#define MEMBaseDiff ((uintptr)(NATMEM_OFFSET))
+#else
 #define MEMBaseDiff uae_p32(NATMEM_OFFSET)
+#endif
 
 #ifdef NATMEM_OFFSET
 #define FIXED_ADDRESSING 1
@@ -391,6 +444,9 @@ const int POPALLSPACE_SIZE = 2048; /* That should be enough space */
 static uae_u8 *popallspace=NULL;
 
 void* pushall_call_handler=NULL;
+/* Cycles granted to the JIT at the last slice reload (see events.c) */
+extern "C" { int jit_credit = 0; }
+
 static void* popall_do_nothing=NULL;
 static void* popall_exec_nostats=NULL;
 static void* popall_execute_normal=NULL;
@@ -403,7 +459,12 @@ static void* popall_check_checksum=NULL;
  * UPDATE: We now use those entries to store the start of the linked
  * lists that we maintain for each hash result.
  */
+#ifdef CPU_64_BIT
+/* jumped through with a 32-bit absolute address: allocated below 2GB */
+static cacheline *cache_tags;
+#else
 static cacheline cache_tags[TAGSIZE];
+#endif
 static int cache_enabled=0;
 static blockinfo* hold_bi[MAX_HOLD_BI];
 static blockinfo* active;
@@ -505,6 +566,9 @@ static inline blockinfo* get_blockinfo_addr(void* addr)
 #define TARGET_NATIVE	TARGET_X86_64
 #endif
 #if defined(CPU_arm)
+#define TARGET_NATIVE	TARGET_ARM
+#endif
+#if defined(CPU_arm64)
 #define TARGET_NATIVE	TARGET_ARM
 #endif
 #include "disasm-glue.h"
@@ -1138,6 +1202,9 @@ static inline void reset_data_buffer(void)
 #endif
 #if defined(CPU_i386) || defined(CPU_x86_64)
 #include "codegen_x86.c"
+#endif
+#if defined(CPU_arm64)
+#include "codegen_arm64.c"
 #endif
 
 
@@ -2574,8 +2641,13 @@ static void align_target(uae_u32 a)
 		raw_emit_nop_filler(a - (((uintptr)target) & (a - 1)));
 	else {
 		/* Fill with NOPs --- makes debugging with gdb easier */
+#if defined(CPU_arm64)
+		while ((uintptr)target&(a-1))
+			emit_long(0xD503201F); // nop
+#else
 		while ((uintptr)target&(a-1))
 			emit_byte(0x90); // Attention x86 specific code
+#endif
 	}
 }
 
@@ -2644,6 +2716,9 @@ static void prepare_for_call_2(void)
 
 #if defined(CPU_i386) || defined(CPU_x86_64)
 #include "compemu_midfunc_x86.c"
+#endif
+#if defined(CPU_arm64)
+#include "compemu_midfunc_arm64.c"
 #endif
 
 
@@ -2731,7 +2806,7 @@ void compemu_make_sr(int sr, int tmp)
      * Master-Bit and traceflags are ignored here,
      * since they are not emulated in JIT code
      */
-	mov_l_rm(sr, uae_p32(live.state[FLAGTMP].mem));
+	mov_l_rm(sr, JITMEM(live.state[FLAGTMP].mem));
 	mov_l_ri(tmp, FLAGVAL_N|FLAGVAL_Z|FLAGVAL_V|FLAGVAL_C);
 	and_l(sr, tmp);
 	mov_l_rr(tmp, sr);
@@ -2754,12 +2829,12 @@ void compemu_make_sr(int sr, int tmp)
 	mov_l_ri(tmp, 0x0f);
 	and_l(sr, tmp);
 
-	mov_b_rm(tmp, uae_p32(&regflags.x));
+	mov_b_rm(tmp, JITMEM(&regflags.x));
 	and_l_ri(tmp, FLAGVAL_X);
 	shll_l_ri(tmp, 4);
 	or_l(sr, tmp);
 
-#elif defined(CPU_arm) && defined(ARM_ASSEMBLY)
+#elif (defined(CPU_arm) && defined(ARM_ASSEMBLY)) || defined(CPU_arm64)
 	shrl_l_ri(sr, FLAGBIT_N - 3);                            /* move NZ into position */
 	ror_l_ri(tmp, FLAGBIT_C - 1);                            /* move C into position in tmp; V->31 */
 	and_l_ri(sr, 0xc);
@@ -2767,7 +2842,11 @@ void compemu_make_sr(int sr, int tmp)
 	shrl_l_ri(tmp, 31);                                      /* move V into position in tmp */
 	or_l(sr, tmp);                                           /* or V flag to SR */
 
-	mov_b_rm(tmp, uae_p32(&regflags.x));
+#ifdef CPU_arm64
+	mov_l_rm(tmp, JITMEM(&regflags.x));   /* the X flag sits at bit FLAGBIT_X of the 32-bit word */
+#else
+	mov_b_rm(tmp, JITMEM(&regflags.x));
+#endif
 	and_l_ri(tmp, FLAGVAL_X);
 	shrl_l_ri(tmp, FLAGBIT_X - 4);
 	or_l(sr, tmp);
@@ -2780,29 +2859,29 @@ void compemu_make_sr(int sr, int tmp)
 
 	xor_l(sr, sr);
 	xor_l(tmp, tmp);
-	mov_b_rm(tmp, uae_p32(&regs.c));
+	mov_b_rm(tmp, JITMEM(&regs.c));
 	shll_l_ri(tmp, 0);
 	or_l(sr, tmp);
-	mov_b_rm(tmp, uae_p32(&regs.v));
+	mov_b_rm(tmp, JITMEM(&regs.v));
 	shll_l_ri(tmp, 1);
 	or_l(sr, tmp);
-	mov_b_rm(tmp, uae_p32(&regs.z));
+	mov_b_rm(tmp, JITMEM(&regs.z));
 	shll_l_ri(tmp, 2);
 	or_l(sr, tmp);
-	mov_b_rm(tmp, uae_p32(&regs.n));
+	mov_b_rm(tmp, JITMEM(&regs.n));
 	shll_l_ri(tmp, 3);
 	or_l(sr, tmp);
 
 #endif /* OPTIMIZED_FLAGS */
 
-	mov_b_rm(tmp, uae_p32(&regs.s));
+	mov_b_rm(tmp, JITMEM(&regs.s));
 	shll_l_ri(tmp, 13);
 	or_l(sr, tmp);
-	mov_l_rm(tmp, uae_p32(&regs.intmask));
+	mov_l_rm(tmp, JITMEM(&regs.intmask));
 	shll_l_ri(tmp, 8);
 	or_l(sr, tmp);
 	and_l_ri(sr, 0x271f);
-	mov_w_mr(uae_p32(&regs.sr), sr);
+	mov_w_mr(JITMEM(&regs.sr), sr);
 }
 
 void compemu_enter_super(int sr)
@@ -2834,14 +2913,18 @@ void compemu_enter_super(int sr)
 	compemu_raw_jnz_b_oponly();
 	uae_u8 *branchadd = get_target();
 	skip_byte();
+#elif defined(CPU_arm64)
+	uae_u32 *branchadd = a64_jcc_fwd(NATIVE_CC_NE);
 #endif
 	mov_l_mr((uintptr)&regs.usp, SP_REG);
-	mov_l_rm(SP_REG, uae_p32(&regs.isp));
-	mov_b_mi(uae_p32(&regs.s), 1);
+	mov_l_rm(SP_REG, JITMEM(&regs.isp));
+	mov_b_mi(JITMEM(&regs.s), 1);
 #if defined(CPU_i386) || defined(CPU_x86_64)
 	*branchadd = get_target() - (branchadd + 1);
 #elif defined(CPU_arm)
 	*((uae_u32 *)branchadd - 3) = get_target() - (branchadd + 1);
+#elif defined(CPU_arm64)
+	a64_patch_jcc_fwd(branchadd, get_target());
 #endif
 }
 
@@ -2871,6 +2954,19 @@ void compiler_init(void)
 	if (initialized)
 		return;
 
+#ifdef CPU_64_BIT
+	if (!cache_tags) {
+		cache_tags = (cacheline *) vm_acquire(sizeof(cacheline) * TAGSIZE, VM_MAP_DEFAULT | VM_MAP_32BIT);
+#ifdef CPU_arm64
+		/* addresses are built as 64-bit constants: no 2GB limit here */
+		if (!cache_tags) {
+#else
+		if (!cache_tags || (uintptr)cache_tags > 0x7fffffffUL) {
+#endif
+			jit_abort("JIT: can't allocate cache_tags below 2GB");
+		}
+	}
+#endif
 	flush_icache = flush_icache_none;
 
 #ifdef UAE
@@ -3222,6 +3318,8 @@ static void freescratch(void)
 	for (i=0;i<N_REGS;i++)
 #if defined(CPU_arm)
 		if (live.nat[i].locked && i != REG_WORK1 && i != REG_WORK2)
+#elif defined(CPU_arm64)
+		if (live.nat[i].locked)
 #else
 		if (live.nat[i].locked && i != ESP_INDEX
 #if defined(UAE) && defined(CPU_x86_64)
@@ -3291,7 +3389,7 @@ static void writemem_real(int address, int source, int size, int tmp, int clobbe
 #ifdef UAE
 	mov_l_rr(f,address);
 	shrl_l_ri(f,16);  /* The index into the baseaddr table */
-	mov_l_rm_indexed(f,uae_p32(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
+	mov_l_rm_indexed(f,JITMEM(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
 
 	if (address==source) { /* IBrowse does this! */
 		if (size > 1) {
@@ -3314,9 +3412,46 @@ static void writemem_real(int address, int source, int size, int tmp, int clobbe
 #endif
 }
 
+#if defined(CPU_x86_64) || defined(CPU_arm64)
+/* The bank and function pointers are 64-bit host pointers: they must not live
+ * in a (32-bit) virtual register, where they would be truncated when spilled.
+ * Look them up in the call register right before the call instead. */
+static void call_bank_function(int offset)
+{
+#ifdef CPU_arm64
+	/* the address stays in x0 (first argument), so the lookup uses x16/x17 */
+	a64_emit(0x53000000 | (16 << 16) | (31 << 10) | (REG_PAR1 << 5) | REG_WORK1);   /* lsr w16,w0,#16 */
+	a64_mov64_imm(REG_WORK2, JITMEM(mem_banks));
+	a64_emit(0xF8605800 | (REG_WORK1 << 16) | (REG_WORK2 << 5) | REG_WORK1);        /* ldr x16,[x17,w16,uxtw #3] */
+	raw_mov_q_rR(REG_WORK1, REG_WORK1, offset);
+	raw_call_r(REG_WORK1);
+	return;
+#endif
+	raw_mov_l_rr(REG_RESULT,REG_PAR1);
+	raw_shrl_l_ri(REG_RESULT,16);   /* The index into the mem bank table */
+	raw_mov_q_rm_indexed(REG_RESULT,JITMEM(mem_banks),REG_RESULT,SIZEOF_VOID_P);
+	raw_mov_q_rR(REG_RESULT,REG_RESULT,offset);
+	raw_dec_sp(STACK_SHADOW_SPACE);
+	raw_call_r(REG_RESULT);
+	raw_inc_sp(STACK_SHADOW_SPACE);
+}
+#endif
+
 #ifdef UAE
 static inline void writemem(int address, int source, int offset, int size, int tmp)
 {
+#if defined(CPU_x86_64) || defined(CPU_arm64)
+	clobber_flags();
+	remove_all_offsets();
+	address=readreg_specific(address,4,REG_PAR1);
+	source=readreg_specific(source,size,REG_PAR2);
+	prepare_for_call_1();
+	unlock2(address);
+	unlock2(source);
+	prepare_for_call_2();
+	call_bank_function(offset);
+	forget_about(tmp);
+#else
 	int f=tmp;
 
 	mov_l_rr(f,address);
@@ -3327,6 +3462,7 @@ static inline void writemem(int address, int source, int offset, int size, int t
 	/* Now f holds the address of the b/w/lput function */
 	call_r_02(f,address,source,4,size);
 	forget_about(tmp);
+#endif
 }
 #endif
 
@@ -3411,7 +3547,7 @@ static void readmem_real(int address, int dest, int size, int tmp)
 #ifdef UAE
 	mov_l_rr(f,address);
 	shrl_l_ri(f,16);   /* The index into the baseaddr table */
-	mov_l_rm_indexed(f,uae_p32(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
+	mov_l_rm_indexed(f,JITMEM(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
 	/* f now holds the offset */
 
 	switch(size) {
@@ -3428,6 +3564,34 @@ static void readmem_real(int address, int dest, int size, int tmp)
 #ifdef UAE
 static inline void readmem(int address, int dest, int offset, int size, int tmp)
 {
+#if defined(CPU_x86_64) || defined(CPU_arm64)
+	clobber_flags();
+	remove_all_offsets();
+	if (size==4) {
+		if (dest!=address)
+			forget_about(dest);
+	}
+	else {
+		tomem_c(dest);
+	}
+	address=readreg_specific(address,4,REG_PAR1);
+	prepare_for_call_1();
+	unlock2(address);
+	prepare_for_call_2();
+	call_bank_function(offset);
+
+	live.nat[REG_RESULT].holds[0]=dest;
+	live.nat[REG_RESULT].nholds=1;
+	live.nat[REG_RESULT].touched=touchcnt++;
+
+	live.state[dest].realreg=REG_RESULT;
+	live.state[dest].realind=0;
+	live.state[dest].val=0;
+	live.state[dest].validsize=size;
+	live.state[dest].dirtysize=size;
+	set_status(dest,DIRTY);
+	forget_about(tmp);
+#else
 	int f=tmp;
 
 	mov_l_rr(f,address);
@@ -3438,6 +3602,7 @@ static inline void readmem(int address, int dest, int offset, int size, int tmp)
 	/* Now f holds the address of the b/w/lget function */
 	call_r_11(dest,f,address,size,4);
 	forget_about(tmp);
+#endif
 }
 #endif
 
@@ -3512,7 +3677,7 @@ void get_n_addr(int address, int dest, int tmp)
 	mov_l_rr(f,address);
 	mov_l_rr(dest,address); // gb-- nop if dest==address
 	shrl_l_ri(f,16);
-	mov_l_rm_indexed(f,uae_p32(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
+	mov_l_rm_indexed(f,JITMEM(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
 	add_l(dest,f);
 	forget_about(tmp);
 #endif
@@ -3530,7 +3695,7 @@ void get_n_addr_jmp(int address, int dest, int tmp)
 		f=dest;
 	mov_l_rr(f,address);
 	shrl_l_ri(f,16);   /* The index into the baseaddr bank table */
-	mov_l_rm_indexed(dest,uae_p32(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
+	mov_l_rm_indexed(dest,JITMEM(baseaddr),f,SIZEOF_VOID_P); /* FIXME: is SIZEOF_VOID_P correct? */
 	add_l(dest,address);
 	and_l_ri (dest, ~1);
 	forget_about(tmp);
@@ -3629,18 +3794,91 @@ uae_u32 get_jitted_size(void)
 	return 0;
 }
 
+#ifdef CPU_64_BIT
+#ifndef _WIN32
+#include <sys/mman.h>
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+#endif
+
+/*
+ * Generated code reaches emulator data and C helpers with rel32 call/jmp and
+ * RIP-relative operands, so it must be within +-2GB of this (position
+ * independent) module. Look for free address space around it.
+ */
+#define NEAR_LIMIT 0x70000000UL
+#ifdef _WIN32
+static uint8 *alloc_code_near(size_t size)
+{
+	const uintptr_t ref = (uintptr_t) &alloc_code_near;
+	const size_t step = 0x400000;
+	size = (size + 0xffff) & ~(size_t) 0xffff;
+
+	for (uintptr_t d = 0x2000000; d < NEAR_LIMIT; d += step) {
+		for (int dir = 0; dir < 2; dir++) {
+			uintptr_t want = dir ? ref + d : ref - d - size;
+			want &= ~(uintptr_t) 0xffff;
+			void *p = VirtualAlloc((void *) want, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+			if (!p)
+				continue;
+			uintptr_t a = (uintptr_t) p;
+			uintptr_t dist = a > ref ? a + size - ref : ref - a + size;
+			if (dist < NEAR_LIMIT + 0x1000000UL)
+				return (uint8 *) p;
+			VirtualFree(p, 0, MEM_RELEASE);
+		}
+	}
+	return NULL;
+}
+#else
+static uint8 *alloc_code_near(size_t size)
+{
+	const uintptr_t ref = (uintptr_t) &alloc_code_near;
+	const size_t step = 0x400000;
+	size = (size + 0xfff) & ~(size_t) 0xfff;
+
+	for (uintptr_t d = 0x2000000; d < NEAR_LIMIT; d += step) {
+		for (int dir = 0; dir < 2; dir++) {
+			uintptr_t want = dir ? ref + d : ref - d - size;
+			want &= ~(uintptr_t) 0xfff;
+			void *p = mmap((void *) want, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+				MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+			if (p == MAP_FAILED)
+				continue;
+			uintptr_t a = (uintptr_t) p;
+			uintptr_t dist = a > ref ? a + size - ref : ref - a + size;
+			if (dist < NEAR_LIMIT + 0x1000000UL)
+				return (uint8 *) p;
+			munmap(p, size);
+		}
+	}
+	return NULL;
+}
+#endif
+#endif
+
 static uint8 *do_alloc_code(uint32 size, int depth)
 {
 	UNUSED(depth);
+#ifdef CPU_64_BIT
+	uint8 *code = alloc_code_near(size);
+	if (!code)
+		jit_log("<JIT compiler> : no free address space within 2GB of the core for %u bytes", size);
+	return code;
+#else
 	uint8 *code = (uint8 *)vm_acquire(size, VM_MAP_DEFAULT | VM_MAP_32BIT);
 	return code == VM_MAP_FAILED ? NULL : code;
+#endif
 }
 
 static inline uint8 *alloc_code(uint32 size)
 {
 	uint8 *ptr = do_alloc_code(size, 0);
+#ifndef CPU_64_BIT
 	/* allocated code must fit in 32-bit boundaries */
 	assert((uintptr)ptr <= 0xffffffff);
+#endif
 	return ptr;
 }
 
@@ -3762,6 +4000,40 @@ int check_for_cache_miss(void)
 	return 0;
 }
 
+
+#if defined(CPU_x86_64) || defined(CPU_i386) || defined(CPU_arm64)
+#define JIT_SMC_CHECK 1
+#define JIT_SMC_MAX 96
+/* Operands (immediates, displacements) and opcodes read while translating a
+ * block are baked into the native code. Code that patches them in RAM without
+ * flushing the cache would otherwise keep running the old instructions, so
+ * they are re-checked against memory each time the block is entered. */
+static struct { const uae_u8 *p; int size; } jit_smc_note[JIT_SMC_MAX];
+static int jit_smc_n;
+extern "C" void jit_note_code_bytes(const void *p, int size)
+{
+	for (int i = 0; i < jit_smc_n; i++)
+		if (jit_smc_note[i].p == (const uae_u8 *)p && jit_smc_note[i].size == size)
+			return;
+	if (jit_smc_n < JIT_SMC_MAX && !isinrom((uintptr)p)) {
+		jit_smc_note[jit_smc_n].p = (const uae_u8 *)p;
+		jit_smc_note[jit_smc_n].size = size;
+		jit_smc_n++;
+	}
+}
+static void* popall_smc_miss=NULL;
+static void smc_miss(void)
+{
+	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
+	if (bi) {
+		invalidate_block(bi);
+		raise_in_cl_list(bi);
+	}
+	execute_normal();
+}
+#else
+extern "C" void jit_note_code_bytes(const void *, int) { }
+#endif
 
 static void recompile_block(void)
 {
@@ -3967,49 +4239,57 @@ static inline void create_popalls(void)
 	raw_push_regs_to_preserve();
 	raw_dec_sp(stack_space);
 	r=REG_PC_TMP;
-	compemu_raw_mov_l_rm(r, uae_p32(&regs.pc_p));
+	compemu_raw_mov_l_rm(r, JITMEM(&regs.pc_p));
 	compemu_raw_and_l_ri(r,TAGMASK);
 	{
 		//verify(sizeof(cache_tags[0]) == sizeof(void *));
 	}
-	compemu_raw_jmp_m_indexed(uae_p32(cache_tags), r, sizeof(void *));
+	compemu_raw_jmp_m_indexed(JITMEM(cache_tags), r, sizeof(void *));
 
 	/* now the exit points */
 	align_target(align_jumps);
 	popall_do_nothing=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(do_nothing));
+	compemu_raw_jmp(JITMEM(do_nothing));
 
 	align_target(align_jumps);
 	popall_execute_normal=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(execute_normal));
+	compemu_raw_jmp(JITMEM(execute_normal));
 
 	align_target(align_jumps);
 	popall_cache_miss=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(cache_miss));
+	compemu_raw_jmp(JITMEM(cache_miss));
 
+#ifdef JIT_SMC_CHECK
+	align_target(align_jumps);
+	popall_smc_miss=get_target();
+	raw_inc_sp(stack_space);
+	raw_pop_preserved_regs();
+	compemu_raw_jmp(JITMEM(smc_miss));
+
+#endif
 	align_target(align_jumps);
 	popall_recompile_block=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(recompile_block));
+	compemu_raw_jmp(JITMEM(recompile_block));
 
 	align_target(align_jumps);
 	popall_exec_nostats=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(exec_nostats));
+	compemu_raw_jmp(JITMEM(exec_nostats));
 
 	align_target(align_jumps);
 	popall_check_checksum=get_target();
 	raw_inc_sp(stack_space);
 	raw_pop_preserved_regs();
-	compemu_raw_jmp(uae_p32(check_checksum));
+	compemu_raw_jmp(JITMEM(check_checksum));
 
 #if defined(USE_DATA_BUFFER)
 	reset_data_buffer();
@@ -4022,8 +4302,10 @@ static inline void create_popalls(void)
 #endif
 	// no need to further write into popallspace
 	vm_protect(popallspace, POPALLSPACE_SIZE, VM_PAGE_READ | VM_PAGE_EXECUTE);
-	// No need to flush. Initialized and not modified
-	// flush_cpu_icache((void *)popallspace, (void *)target);
+	// No need to flush on x86 (coherent caches); ARM needs it
+#if defined(CPU_arm64)
+	flush_cpu_icache((void *)popallspace, (void *)target);
+#endif
 }
 
 static inline void reset_lists(void)
@@ -4284,6 +4566,598 @@ static bool merge_blacklist(void)
 	return ret;
 }
 
+extern "C" const struct cputbl *uaegetjitcputbl(void);
+
+#ifdef CPU_arm64
+/*
+ * Instructions translated natively by the AArch64 back end.
+ * Groups are added here as their mid-level functions are implemented.
+ * Group 1: long-size register/immediate forms of MOVE, OR, AND, EOR, NOT, TST.
+ */
+static bool a64_native_enabled(int opcode)
+{
+	if (getenv("PUAE_A64_NO_NATIVE"))
+		return false;
+	const struct instr *id = &table68k[cft_map(opcode)];
+	if (id->mnemo == i_MOVE && id->size == sz_long) {
+		/* group 2: long moves between a data register and (An), (An)+, -(An) */
+		bool smem = id->smode == Aind || id->smode == Aipi || id->smode == Apdi;
+		bool dmem = id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi;
+		if ((smem && id->dmode == Dreg) || (dmem && id->smode == Dreg))
+			return true;
+	}
+	if (id->mnemo == i_MOVE && (id->size == sz_word || id->size == sz_byte)) {
+		/* group 3: byte/word moves between Dn and (An), (An)+, -(An) */
+		bool smem = id->smode == Aind || id->smode == Aipi || id->smode == Apdi;
+		bool dmem = id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi;
+		if ((smem && id->dmode == Dreg) || (dmem && id->smode == Dreg) || (id->smode == Dreg && id->dmode == Dreg))
+			return true;
+	}
+	/* group 7: memory sources with all the simple addressing modes */
+	{
+		bool msrc = id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+		            id->smode == Ad16 || id->smode == absw || id->smode == absl;
+		if (msrc && id->size != sz_byte + 99) {
+			if (id->mnemo == i_CMP && id->dmode == Dreg)
+				return true;
+			if (id->mnemo == i_TST && id->dmode == am_unknown)
+				return true;
+			if (id->mnemo == i_LEA && id->dmode == Areg && (id->smode == Aind || id->smode == Ad16 || id->smode == absw || id->smode == absl))
+				return true;
+			if (id->mnemo == i_MOVE && id->dmode == Dreg)
+				return true;
+		}
+		if (id->mnemo == i_TST && id->dmode == am_unknown && id->smode == Dreg)
+			return true;
+	}
+	if (id->mnemo == i_BTST && (id->smode == Dreg || id->smode == imm || id->smode == imm0 || id->smode == imm1 || id->smode == imm2) &&
+			(id->dmode == Dreg || id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi ||
+			 id->dmode == Ad16 || id->dmode == absw || id->dmode == absl))
+		return true;                      /* group 8: BTST */
+	if (id->mnemo == i_DBcc)
+		return true;                      /* group 9: DBcc (ends the block like Bcc) */
+	if (id->mnemo == i_Bcc)
+		return true;                      /* group 6: Bcc / BRA (condition mapping tested separately) */
+	if (id->mnemo == i_CLR && id->smode == Dreg)
+		return true;                      /* group 4: CLR Dn (all sizes) */
+	if (id->mnemo == i_ADD && id->size == sz_long && id->dmode == Dreg &&
+			(id->smode == Dreg || id->smode == Areg || id->smode == imm || id->smode == immi))
+		return true;                      /* group 4: ADD.L / ADDQ.L to Dn */
+	if ((id->mnemo == i_SUB || id->mnemo == i_CMP) && id->dmode == Dreg &&
+			(id->smode == Dreg || id->smode == imm || id->smode == immi ||
+			 (id->smode == Areg && id->size != sz_byte)))
+		return true;                      /* group 5: SUB/SUBQ/CMP to Dn, all sizes */
+	/* group 10: AND/OR/EOR/ADD with register or immediate source, all sizes */
+	if (id->dmode == Dreg && (id->smode == Dreg || id->smode == imm || id->smode == immi)) {
+		if (id->mnemo == i_AND || id->mnemo == i_OR || id->mnemo == i_EOR)
+			return id->smode == Dreg || id->smode == imm;
+		if (id->mnemo == i_ADD)
+			return true;
+	}
+	if (id->mnemo == i_ADD && id->dmode == Dreg && id->smode == Areg && id->size == sz_word)
+		return true;
+	/* group 12: LSL/LSR/ASR with an immediate count on a data register */
+	if ((id->mnemo == i_LSL || id->mnemo == i_LSR || id->mnemo == i_ASR) && id->smode == immi && id->dmode == Dreg)
+		return true;
+	if (id->mnemo == i_RTS || id->mnemo == i_BSR)
+		return true;                      /* control flow: end the block like Bcc */
+	if (id->mnemo == i_JSR && (id->smode == Aind || id->smode == absw || id->smode == absl || id->smode == Ad16 ||
+			id->smode == Ad8r || id->smode == PC16 || id->smode == PC8r))
+		return true;
+	if (id->mnemo == i_MOVE && id->dmode == Dreg && id->smode == imm)
+		return true;                      /* MOVE #imm,Dn, all sizes */
+	if (id->mnemo == i_SWAP && id->smode == Dreg)
+		return true;                      /* group 13: SWAP */
+	{
+		/* group 14: any simple memory addressing mode (including (d8,An,Xn)) */
+		bool msrcx = id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+		             id->smode == Ad16 || id->smode == absw || id->smode == absl || id->smode == Ad8r ||
+		             id->smode == PC16 || id->smode == PC8r;
+		bool mdstx = id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi ||
+		             id->dmode == Ad16 || id->dmode == absw || id->dmode == absl || id->dmode == Ad8r;
+		if (msrcx && id->dmode == Dreg &&
+				(id->mnemo == i_MOVE || id->mnemo == i_CMP || id->mnemo == i_ADD || id->mnemo == i_SUB ||
+				 id->mnemo == i_AND || id->mnemo == i_OR))
+			return true;
+		if (msrcx && id->dmode == Areg && (id->mnemo == i_ADDA || id->mnemo == i_SUBA || id->mnemo == i_MOVEA || id->mnemo == i_CMPA))
+			return true;
+		if (msrcx && id->mnemo == i_TST && id->dmode == am_unknown)
+			return true;
+		if ((id->smode == Ad8r || id->smode == PC16 || id->smode == PC8r) && id->mnemo == i_LEA && id->dmode == Areg)
+			return true;
+		if (id->mnemo == i_MOVE && mdstx && (id->smode == Dreg || id->smode == imm || msrcx ||
+				(id->smode == Areg && id->size != sz_byte)))
+			return true;
+	}
+	{
+		/* group 15: EXT, Scc, CLR on memory, ALU with immediate/register source on memory, MOVEM */
+		bool mdsty = id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi ||
+		             id->dmode == Ad16 || id->dmode == absw || id->dmode == absl || id->dmode == Ad8r;
+		if (id->mnemo == i_EXT && id->smode == Dreg)
+			return true;
+		if (id->mnemo == i_Scc && id->smode == Dreg)
+			return true;
+		if (id->mnemo == i_CLR && (id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+				id->smode == Ad16 || id->smode == absw || id->smode == absl || id->smode == Ad8r))
+			return true;
+		if ((id->mnemo == i_ADD || id->mnemo == i_SUB || id->mnemo == i_AND || id->mnemo == i_OR ||
+				id->mnemo == i_EOR || id->mnemo == i_CMP) && mdsty &&
+				(id->smode == Dreg || id->smode == imm || id->smode == immi))
+			return true;
+		if ((id->mnemo == i_MVMLE || id->mnemo == i_MVMEL) && (id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi))
+			return true;
+		if (id->mnemo == i_ADDX && id->smode == Dreg && id->dmode == Dreg)
+			return true;
+	}
+	/* group 11: ADDA/SUBA/MOVEA/CMPA (no flags except CMPA) */
+	if ((id->mnemo == i_ADDA || id->mnemo == i_SUBA || id->mnemo == i_MOVEA || id->mnemo == i_CMPA) && id->dmode == Areg &&
+			(id->smode == Dreg || id->smode == Areg || id->smode == imm || id->smode == immi ||
+			 id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+			 id->smode == Ad16 || id->smode == absw || id->smode == absl))
+		return true;
+	if (id->size != sz_long)
+		return false;
+	switch (id->mnemo) {
+	case i_MOVE:
+		return id->dmode == Dreg && (id->smode == Dreg || id->smode == Areg || id->smode == imm || id->smode == immi);
+	case i_OR:
+	case i_AND:
+	case i_EOR:
+		return id->smode == Dreg && id->dmode == Dreg;
+	case i_NOT:
+	case i_TST:
+		return id->smode == Dreg;
+	default:
+		return false;
+	}
+}
+#endif
+
+
+#ifdef CPU_arm64
+#include <sys/mman.h>
+/*
+ * Self-test of the natively translated instructions (PUAE_A64_SELFTEST=1).
+ * For every opcode the back end translates, a one-instruction block is
+ * generated and run on random register/flag values; the result is compared
+ * with what the interpreter produces for the same instruction.
+ */
+static uae_u32 a64_rnd_state = 0x12345678;
+static uae_u32 a64_rnd(void)
+{
+	a64_rnd_state ^= a64_rnd_state << 13;
+	a64_rnd_state ^= a64_rnd_state >> 17;
+	a64_rnd_state ^= a64_rnd_state << 5;
+	return a64_rnd_state;
+}
+
+static uae_u32 a64_rnd_value(void)
+{
+	static const uae_u32 special[] = { 0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x80, 0xff, 0xffffff80, 0x8000, 0xffff, 0xffff8000 };
+	uae_u32 r = a64_rnd();
+	if ((r & 7) == 0)
+		return special[(r >> 3) % (sizeof(special) / sizeof(special[0]))];
+	return a64_rnd();
+}
+
+
+/* Memory access self-test: reads and writes of 1/2/4 bytes through the
+ * direct-access path, with plain, lazy-offset and constant addresses. */
+static int a64_selftest_mem(uae_u8 *code, int slow)
+{
+	int cases = 0, fails = 0, shown = 0;
+	uae_u8 *base = (uae_u8 *)NATMEM_OFFSET;
+	fprintf(stderr, "A64 SELFTEST mem%s: canbang=%d base=%p\n", slow ? " (slow path)" : "", (int)canbang, (void *)base);
+	fprintf(stderr, "A64 SELFTEST mem: bank at 10000 = %s baseaddr=%p base+10000=%p\n", get_mem_bank(0x10000).name, (void *)get_mem_bank(0x10000).baseaddr, (void *)(base + 0x10000));
+	for (int size = 1; size <= 4; size <<= 1) {
+		for (int write = 0; write < 2; write++) {
+			for (int variant = 0; variant < 3; variant++) { /* 0 plain, 1 lazy offset, 2 constant address */
+				for (int c = 0; c < 200; c++) {
+					uae_u32 addr = 0x10000 + (a64_rnd() & 0xfff0) + (a64_rnd() & 3);
+					static const uae_u32 ks[] = { 0, 1, 2, 4, 100, 5000 };
+					uae_u32 k = variant == 1 ? ks[a64_rnd() % 6] : 0;
+					uae_u8 pat[8], before[8];
+					for (int i = 0; i < 8; i++) pat[i] = a64_rnd();
+					memcpy(base + addr, pat, 8);
+					memcpy(before, pat, 8);
+					uae_u32 d1 = a64_rnd_value(), d2 = a64_rnd_value();
+					for (int i = 0; i < 16; i++) regs.regs[i] = a64_rnd_value();
+					regs.regs[8] = addr - k;
+					regs.regs[1] = d1;
+					regs.regs[2] = d2;
+					uae_u32 a0_in = regs.regs[8];
+
+					set_target(code);
+					raw_push_regs_to_preserve();  /* like the real entry stub: loads x28 */
+					special_mem = slow ? (S_READ | S_WRITE) : 0;
+					needed_flags = FLAG_ALL;
+					init_comp();
+					if (variant == 2)
+						mov_l_ri(8, addr);
+					else if (k)
+						add_l_ri(8, k);
+					uae_u8 scratchie = S1;
+					if (!write) {
+						int src = scratchie++;
+						if (size == 4) { readlong(8, src, scratchie); mov_l_rr(1, src); }
+						else if (size == 2) { readword(8, src, scratchie); mov_w_rr(1, src); }
+						else { readbyte(8, src, scratchie); mov_b_rr(1, src); }
+					} else {
+						if (size == 4) writelong(8, 2, scratchie);
+						else if (size == 2) writeword(8, 2, scratchie);
+						else writebyte(8, 2, scratchie);
+					}
+					freescratch();
+					flush(1);
+					raw_pop_preserved_regs();
+					a64_ret();
+					flush_cpu_icache(code, get_target_noopt());
+					((void (*)(void))code)();
+
+					cases++;
+					bool bad = false;
+					uae_u32 exp_d1 = d1;
+					uae_u8 exp_mem[8]; memcpy(exp_mem, before, 8);
+					if (!write) {
+						uae_u32 v = size == 4 ? (before[0] << 24 | before[1] << 16 | before[2] << 8 | before[3])
+							: size == 2 ? (before[0] << 8 | before[1]) : before[0];
+						exp_d1 = size == 4 ? v : size == 2 ? ((d1 & 0xffff0000) | v) : ((d1 & 0xffffff00) | v);
+					} else {
+						for (int i = 0; i < size; i++)
+							exp_mem[i] = (d2 >> (8 * (size - 1 - i))) & 255;
+					}
+					uae_u32 exp_a0 = variant == 2 ? addr : addr; /* pending offset must be resolved at flush */
+					if (regs.regs[1] != exp_d1 || memcmp(base + addr, exp_mem, 8) != 0 || regs.regs[2] != d2)
+						bad = true;
+					if (variant != 2 && regs.regs[8] != exp_a0)
+						bad = true;
+					if (bad) {
+						fails++;
+						if (shown < 12) {
+							shown++;
+							fprintf(stderr, "A64 SELFTEST MEM FAIL size=%d %s variant=%d addr=%08x k=%u: D1 %08x (exp %08x) A0 %08x (exp %08x) mem %02x%02x%02x%02x (exp %02x%02x%02x%02x)\n",
+								size, write ? "write" : "read", variant, addr, k, regs.regs[1], exp_d1, regs.regs[8], exp_a0,
+								base[addr], base[addr+1], base[addr+2], base[addr+3], exp_mem[0], exp_mem[1], exp_mem[2], exp_mem[3]);
+						}
+					}
+					(void)a0_in;
+				}
+			}
+		}
+	}
+	fprintf(stderr, "A64 SELFTEST mem%s: %d cases, %d failures\n", slow ? " (slow path)" : "", cases, fails);
+	return fails;
+}
+
+/* Fault handler self-test: access a page that is made inaccessible, in an
+ * area served by a bank that does not use the emulated memory. The signal
+ * handler must complete the access through the bank functions and resume
+ * after the faulting instruction. */
+static int a64_selftest_fault(void)
+{
+	int cases = 0, fails = 0;
+	uae_u8 *base = (uae_u8 *)NATMEM_OFFSET;
+	uae_u32 page = 0;
+	for (uae_u32 a = 0x00C80000; a < 0x01000000; a += 4096) {
+		addrbank *ab = &get_mem_bank(a);
+		if (ab->baseaddr == NULL && (a < 0xD00000 || a >= 0xDF0000 + 0x10000 ) && a != 0xBFE000 && !(a >= 0xBF0000 && a < 0xC00000) && !(a >= 0xDC0000 && a < 0xE00000)) { page = a; break; }
+	}
+	if (!page) {
+		fprintf(stderr, "A64 SELFTEST fault: no suitable bank found, skipped\n");
+		return 0;
+	}
+	fprintf(stderr, "A64 SELFTEST fault: page %08x bank %s jr=%d jw=%d\n", page, get_mem_bank(page).name, get_mem_bank(page).jit_read_flag, get_mem_bank(page).jit_write_flag);
+	uae_u8 *code = compiled_code;
+	uae_u8 *saved_ccp = current_compile_p;
+	for (int size = 1; size <= 4; size <<= 1) {
+		for (int write = 0; write < 2; write++) {
+			uae_u32 addr = page + 0x100 + (size == 4 ? 0 : 0) ;
+			uae_u32 d1 = 0xA5A5A5A5, d2 = 0x11223344, d3 = 0;
+			for (int i = 0; i < 16; i++) regs.regs[i] = 0x5a5a0000 + i;
+			regs.regs[8] = addr; regs.regs[1] = d1; regs.regs[2] = d2; regs.regs[3] = 0;
+			set_target(code);
+			raw_push_regs_to_preserve();
+			special_mem = 0;
+			needed_flags = FLAG_ALL;
+			init_comp();
+			uae_u8 scratchie = S1;
+			if (!write) {
+				int src = scratchie++;
+				if (size == 4) { readlong(8, src, scratchie); mov_l_rr(1, src); }
+				else if (size == 2) { readword(8, src, scratchie); mov_w_rr(1, src); }
+				else { readbyte(8, src, scratchie); mov_b_rr(1, src); }
+			} else {
+				if (size == 4) writelong(8, 2, scratchie);
+				else if (size == 2) writeword(8, 2, scratchie);
+				else writebyte(8, 2, scratchie);
+			}
+			mov_l_ri(3, 0x600DF00D);   /* must be executed after the faulting access */
+			freescratch();
+			flush(1);
+			raw_pop_preserved_regs();
+			a64_ret();
+			flush_cpu_icache(code, get_target_noopt());
+			current_compile_p = get_target_noopt();
+
+			uae_u32 exp = 0;
+			if (!write) {
+				uae_u32 v = size == 4 ? get_long(addr) : size == 2 ? get_word(addr) : get_byte(addr);
+				exp = size == 4 ? v : size == 2 ? ((d1 & 0xffff0000) | (v & 0xffff)) : ((d1 & 0xffffff00) | (v & 0xff));
+			} else exp = d1;
+			mprotect(base + page, 4096, PROT_NONE);
+			((void (*)(void))code)();
+			mprotect(base + page, 4096, PROT_READ | PROT_WRITE);
+			cases++;
+			if (regs.regs[1] != exp || regs.regs[3] != 0x600DF00D || regs.regs[8] != addr) {
+				fails++;
+				fprintf(stderr, "A64 SELFTEST FAULT FAIL size=%d %s: D1 %08x (exp %08x) D3 %08x A0 %08x\n",
+					size, write ? "write" : "read", regs.regs[1], exp, regs.regs[3], regs.regs[8]);
+			}
+			(void)d3;
+		}
+	}
+	current_compile_p = saved_ccp;
+	fprintf(stderr, "A64 SELFTEST fault: %d cases, %d failures\n", cases, fails);
+	return fails;
+}
+
+#define A64_TM_BASE 0x4000
+#define A64_TM_SIZE 0x14000
+static uae_u8 a64_tm_ref[A64_TM_SIZE], a64_tm_out[2][A64_TM_SIZE];
+
+/* Condition mapping self-test: for every x86 condition number used by the
+ * generated code and every N/Z/C/V combination (x86 meaning of C), check
+ * setcc, cmov and the patchable conditional jump against the truth table. */
+static int a64_selftest_cc(uae_u8 *code)
+{
+	int cases = 0, fails = 0;
+	static const int ccs[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15 };
+	for (int f = 0; f < 16; f++) {
+		bool V = f & 1, C = f & 2, Z = f & 4, N = f & 8;
+		uae_u32 cznv = (V ? 1 : 0) | (C ? 0x100 : 0) | (Z ? 0x4000 : 0) | (N ? 0x8000 : 0);
+		for (unsigned ci = 0; ci < sizeof ccs / sizeof ccs[0]; ci++) {
+			int cc = ccs[ci];
+			bool e = false;
+			switch (cc) {
+			case 0: e = V; break;           case 1: e = !V; break;
+			case 2: e = C; break;           case 3: e = !C; break;
+			case 4: e = Z; break;           case 5: e = !Z; break;
+			case 6: e = C || Z; break;      case 7: e = !C && !Z; break;
+			case 8: e = N; break;           case 9: e = !N; break;
+			case 12: e = N != V; break;     case 13: e = N == V; break;
+			case 14: e = Z || (N != V); break;
+			case 15: e = !Z && (N == V); break;
+			}
+			set_target(code);
+			raw_push_regs_to_preserve();
+			raw_mov_l_ri(0, cznv);
+			raw_mov_l_ri(1, 0x11223344);
+			raw_mov_l_ri(2, 0xAAAA0001);
+			raw_mov_l_ri(3, 0xBBBB0002);
+			raw_reg_to_flags(0);
+			raw_setcc(1, cc);                 /* x1 low byte = cc ? 1 : 0 */
+			raw_cmov_l_rr(2, 3, cc);          /* x2 = cc ? x3 : x2 */
+			raw_jcc_l_oponly(a64_cc_x86(cc));
+			uae_u8 *slot = get_target();
+			skip_long();
+			a64_emit(0x52800004);             /* mov w4,#0 */
+			uae_u8 *b_end = get_target();
+			skip_long();
+			uae_u8 *l_true = get_target();
+			a64_emit(0x52800024);             /* mov w4,#1 */
+			uae_u8 *end = get_target();
+			*(uae_u32 *)slot = a64_b_insn((uintptr)slot, (uintptr)l_true);
+			*(uae_u32 *)b_end = a64_b_insn((uintptr)b_end, (uintptr)end);
+			/* store results where we can see them */
+			raw_mov_l_mr((uintptr)&regs.regs[1], 1);
+			raw_mov_l_mr((uintptr)&regs.regs[2], 2);
+			raw_mov_l_mr((uintptr)&regs.regs[4], 4);
+			raw_pop_preserved_regs();
+			a64_ret();
+			flush_cpu_icache(code, get_target_noopt());
+			((void (*)(void))code)();
+			cases++;
+			bool ok = (regs.regs[1] == 0x11223300u + (e ? 1 : 0)) &&
+			          (regs.regs[2] == (e ? 0xBBBB0002u : 0xAAAA0001u)) &&
+			          (regs.regs[4] == (e ? 1u : 0u));
+			if (!ok) {
+				fails++;
+				fprintf(stderr, "A64 SELFTEST CC FAIL cc=%d NZCV=%d%d%d%d exp=%d set=%08x cmov=%08x jcc=%u\n",
+					cc, N, Z, C, V, e, regs.regs[1], regs.regs[2], regs.regs[4]);
+			}
+		}
+	}
+	fprintf(stderr, "A64 SELFTEST cc: %d cases, %d failures\n", cases, fails);
+	return fails;
+}
+
+static void a64_selftest(void)
+{
+	if (!getenv("PUAE_A64_SELFTEST"))
+		return;
+	uae_u8 *code = (uae_u8 *)mmap(NULL, 65536, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (code == (uae_u8 *)MAP_FAILED) {
+		fprintf(stderr, "A64 SELFTEST: cannot allocate code buffer\n");
+		return;
+	}
+	static uae_u8 buf[16] __attribute__((aligned(16)));
+	struct regstruct saved_regs = regs;
+	uae_u32 saved_cznv = regflags.cznv, saved_x = regflags.x;
+	uae_u8 *saved_target = get_target_noopt();
+	int ops = 0, cases = 0, fails = 0, shown = 0;
+	const int CASES_PER_OP = 8;
+
+	int branch_compiled = 0;
+	for (uae_u32 real = 0; real < 65536; real++) {
+		buf[0] = real >> 8; buf[1] = real & 255;
+		uae_u32 op = cft_map(real);
+		if (table68k[op].mnemo == i_Bcc || table68k[op].mnemo == i_DBcc || table68k[op].mnemo == i_RTS ||
+				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR) {
+			/* these end the block, so they cannot be compared one by one; at least
+			 * compile each once, to find translation functions that are missing */
+			if (compfunctbl[op]) {
+				static uae_u8 bbuf[16] __attribute__((aligned(16)));
+				bbuf[0] = real >> 8; bbuf[1] = real & 255;
+				bbuf[2] = 0; bbuf[3] = 8; bbuf[4] = 0; bbuf[5] = 0;
+				set_target(code);
+				comp_pc_p = bbuf;
+				needed_flags = FLAG_ALL;
+				init_comp();
+				compfunctbl[op](real);
+				next_pc_p = 0;
+				m68k_pc_offset = 0;
+				branch_compiled++;
+			}
+			continue;
+		}   /* branches end the block: covered by the condition test and the real runs */
+		for (int variant = 0; variant < 2; variant++) {
+			bool ff = (variant == 0);
+			compop_func *cf = ff ? compfunctbl[op] : nfcompfunctbl[op];
+			if (!cf)
+				continue;
+			if (variant == 0)
+				ops++;
+			for (int c = 0; c < CASES_PER_OP; c++) {
+				uae_u32 in_regs[16], in_cznv, in_x;
+				for (int k = 0; k < 16; k++) in_regs[k] = a64_rnd_value();
+				const struct instr *tid = &table68k[op];
+				bool memop = (tid->smode >= Aind && tid->smode <= Apdi) || (tid->dmode >= Aind && tid->dmode <= Apdi) ||
+					             tid->smode == Ad16 || tid->smode == absw || tid->smode == absl ||
+					             tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl ||
+					             tid->smode == Ad8r || tid->dmode == Ad8r || tid->smode == PC16 || tid->smode == PC8r;
+				if (memop) {
+					/* address registers point into chip RAM (aligned, with room around) */
+					for (int k = 8; k < 16; k++)
+						in_regs[k] = 0x10100 + (a64_rnd() & 0x3ff0);
+					for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = a64_rnd();
+				}
+				in_cznv = a64_rnd() & 0xC101;
+				in_x = a64_rnd() & 1;
+				uae_u32 imm = a64_rnd_value();
+				buf[2] = imm >> 24; buf[3] = imm >> 16; buf[4] = imm >> 8; buf[5] = imm;
+				/* extension words that hold an address / displacement must point into the test memory */
+				int didx = -1;
+				if (tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl || tid->dmode == Ad8r) {
+					int off = 2;
+					if (tid->smode == ::imm) off += (tid->size == sz_long) ? 4 : 2;
+					else if (tid->smode == imm0 || tid->smode == imm1 || tid->smode == Ad16 || tid->smode == absw || tid->smode == Ad8r || tid->smode == PC16 || tid->smode == PC8r) off += 2;
+					else if (tid->smode == imm2 || tid->smode == absl) off += 4;
+					if (tid->dmode == Ad8r) {
+						/* brief extension word: index register other than the base registers, small value */
+						int baseA = (tid->mnemo == i_MOVE) ? ((real >> 9) & 7) : (real & 7);
+						int srcA = real & 7;
+						int idx;
+						do { idx = a64_rnd() & 15; } while (idx == 8 + baseA || (tid->smode >= Aind && tid->smode <= Ad8r && idx == 8 + srcA));
+						didx = idx;
+						bool lng = a64_rnd() & 1;
+						in_regs[idx] = lng ? (uae_u32)((int)(a64_rnd() % 64) - 32) : ((a64_rnd() & 0xffff0000) | (((int)(a64_rnd() % 64) - 32) & 0xffff));
+						uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((a64_rnd() & 3) << 9) | (a64_rnd() & 0xff);
+						buf[off] = ext >> 8; buf[off + 1] = ext;
+					} else
+					if (tid->dmode == Ad16) {
+						uae_u32 d = ((a64_rnd() % 0x200) - 0x100) & ~1u;
+						buf[off] = d >> 8; buf[off + 1] = d;
+					} else if (tid->dmode == absw) {
+						uae_u32 a = 0x4100 + (a64_rnd() & 0x3ef0);
+						buf[off] = a >> 8; buf[off + 1] = a;
+					} else {
+						uae_u32 a = 0x10100 + (a64_rnd() & 0x3ff0);
+						buf[off] = a >> 24; buf[off + 1] = a >> 16; buf[off + 2] = a >> 8; buf[off + 3] = a;
+					}
+				}
+				if (tid->smode == Ad8r || tid->smode == PC8r) {
+					int srcA = real & 7;
+					int idx;
+					do { idx = a64_rnd() & 15; } while (idx == didx || idx == 8 + srcA || (tid->dmode >= Aind && tid->dmode <= Ad8r && idx == 8 + ((tid->mnemo == i_MOVE) ? ((real >> 9) & 7) : (real & 7))));
+					bool lng = a64_rnd() & 1;
+					in_regs[idx] = lng ? (uae_u32)((int)(a64_rnd() % 64) - 32) : ((a64_rnd() & 0xffff0000) | (((int)(a64_rnd() % 64) - 32) & 0xffff));
+					uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((a64_rnd() & 3) << 9) | (a64_rnd() & 0xff);
+					buf[2] = ext >> 8; buf[3] = ext;
+				} else if (tid->smode == Ad16 || tid->smode == PC16) {
+					uae_u32 d = ((a64_rnd() % 0x200) - 0x100) & ~1u;
+					buf[2] = d >> 8; buf[3] = d;
+				} else if (tid->smode == absw) {
+					uae_u32 a = 0x4100 + (a64_rnd() & 0x3ef0);
+					buf[2] = a >> 8; buf[3] = a;
+				} else if (tid->smode == absl) {
+					uae_u32 a = 0x10100 + (a64_rnd() & 0x3ff0);
+					buf[2] = a >> 24; buf[3] = a >> 16; buf[4] = a >> 8; buf[5] = a;
+				}
+				uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
+
+				for (int pass = 0; pass < 2; pass++) {
+					if (memop) memcpy((uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, a64_tm_ref, A64_TM_SIZE);
+					for (int k = 0; k < 16; k++) regs.regs[k] = in_regs[k];
+					regflags.cznv = in_cznv;
+					regflags.x = in_x << FLAGBIT_X;
+					if (pass == 0) {
+						/* reference: the interpreter */
+						regs.pc_p = regs.pc_oldp = buf;
+						regs.pc = 0x10000;
+						cpuop_func *f = ff ? cpufunctbl[op] : nfcpufunctbl[op];
+						f(op);
+					} else {
+						/* natively translated one-instruction block */
+						set_target(code);
+						raw_push_regs_to_preserve();  /* like the real entry stub: loads x28 */
+						comp_pc_p = buf;
+						start_pc = 0x10000;
+						start_pc_p = buf;
+						m68k_pc_offset = 0;
+						needed_flags = ff ? FLAG_ALL : 0;
+						special_mem = (memop && (c & 1)) ? (S_READ | S_WRITE) : 0;  /* odd cases: slow path */
+						init_comp();
+						cf(op);
+						freescratch();
+						if (!ff)
+							dont_care_flags();
+						flush(1);
+						raw_pop_preserved_regs();
+						a64_ret();
+						flush_cpu_icache(code, get_target_noopt());
+						((void (*)(void))code)();
+					}
+					if (memop) memcpy(a64_tm_out[pass], (uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, A64_TM_SIZE);
+					for (int k = 0; k < 16; k++) out_regs[pass][k] = regs.regs[k];
+					out_cznv[pass] = regflags.cznv & 0xC101;
+					out_x[pass] = (regflags.x >> FLAGBIT_X) & 1;
+				}
+
+				cases++;
+				bool bad = false;
+				for (int k = 0; k < 16; k++)
+					if (out_regs[0][k] != out_regs[1][k]) bad = true;
+				if (memop && memcmp(a64_tm_out[0], a64_tm_out[1], A64_TM_SIZE) != 0) { bad = true; fprintf(stderr, "   memory differs\n"); }
+				if (ff && (out_cznv[0] != out_cznv[1] || out_x[0] != out_x[1])) bad = true;
+				if (bad) {
+					fails++;
+					if (shown < 20) {
+						shown++;
+						fprintf(stderr, "A64 SELFTEST FAIL op=%04x (%s) imm=%08x in_cznv=%04x\n", real, ff ? "flags" : "noflags", imm, in_cznv);
+						for (int k = 0; k < 16; k++)
+							if (out_regs[0][k] != out_regs[1][k])
+								fprintf(stderr, "   %c%d in=%08x interp=%08x native=%08x\n", k < 8 ? 'D' : 'A', k & 7, in_regs[k], out_regs[0][k], out_regs[1][k]);
+						if (ff)
+							fprintf(stderr, "   cznv interp=%04x native=%04x  x interp=%d native=%d\n", out_cznv[0], out_cznv[1], out_x[0], out_x[1]);
+					}
+				}
+			}
+		}
+	}
+	fprintf(stderr, "A64 SELFTEST: %d opcodes, %d cases, %d failures (+%d branch opcodes compiled)\n", ops, cases, fails, branch_compiled);
+	fails += a64_selftest_mem(code, 0);
+	fails += a64_selftest_mem(code, 1);
+	fails += a64_selftest_fault();
+	fails += a64_selftest_cc(code);
+	jit_log("<JIT compiler> : A64 selftest: %d opcodes, %d cases, %d failures", ops, cases, fails);
+	regs = saved_regs;
+	regflags.cznv = saved_cznv;
+	regflags.x = saved_x;
+	set_target(saved_target);
+	munmap(code, 65536);
+}
+#endif
+
 void build_comp(void)
 {
 #ifdef FSUAE
@@ -4305,7 +5179,6 @@ void build_comp(void)
 	if (cpu_level > 4)
 		cpu_level--;
 #ifdef NOFLAGS_SUPPORT_GENCOMP
-	extern const struct cputbl *uaegetjitcputbl(void);
 	const struct cputbl *nfctbl = uaegetjitcputbl();
 #endif
 #endif
@@ -4375,6 +5248,18 @@ void build_comp(void)
 			xfree(s);
 		}
 	}
+
+#ifdef CPU_arm64
+	/* AArch64 back end: only the instructions accepted by
+	 * a64_native_enabled() are translated natively. All others are
+	 * executed by the interpreter's handler from inside the compiled block. */
+	for (opcode = 0; opcode < 65536; opcode++) {
+		if (!a64_native_enabled(opcode)) {
+			compfunctbl[opcode] = NULL;
+			nfcompfunctbl[opcode] = NULL;
+		}
+	}
+#endif
 
 #ifdef NOFLAGS_SUPPORT_GENCOMP
 #ifdef NOFLAGS_SUPPORT_GENCPU
@@ -4463,6 +5348,9 @@ void build_comp(void)
 	}
 #ifdef UAE
 	compemu_reset();
+#endif
+#ifdef CPU_arm64
+	a64_selftest();
 #endif
 
 #if 0
@@ -4736,6 +5624,23 @@ static void print_inst(void)
 void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
 {
 	if (cache_enabled && compiled_code && currprefs.cpu_model >= 68020) {
+		/* Self-modifying code inside a block: the block is recorded by
+		 * interpreting it, but translated from memory afterwards. If the
+		 * recorded run changed an instruction that comes later in the same
+		 * block (e.g. a temporary "BRA" patched in and restored again), the
+		 * translation would see the restored bytes instead of the ones that
+		 * were executed. Cut the block before such an instruction and drop
+		 * all compiled blocks, since an older one may hold stale code. */
+		for (int k = 0; k < blocklen; k++) {
+			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
+				flush_icache_hard(3);
+				if (k == 0)
+					return;
+				totcycles = totcycles / blocklen * k;
+				blocklen = k;
+				break;
+			}
+		}
 #else
 static void compile_block(cpu_history* pc_hist, int blocklen)
 {
@@ -4862,6 +5767,17 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 		current_block_start_target=(uintptr)get_target();
 	
 		log_startblock();
+#ifdef JIT_SMC_CHECK
+		jit_smc_n = 0;
+		for (int q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, 2);
+		uae_u8 *smc_jmp = (uae_u8 *)get_target();
+#if defined(CPU_arm64)
+		emit_long(0xD503201F); /* nop, becomes 'b <check>' if the block needs checking */
+#else
+		emit_byte(0xe9); emit_long(0);
+#endif
+		uae_u8 *smc_body = (uae_u8 *)get_target();
+#endif
 
 		if (bi->count>=0) { /* Need to generate countdown code */
 			compemu_raw_mov_l_mi((uintptr)&regs.pc_p,(uintptr)pc_hist[0].location);
@@ -4885,13 +5801,21 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 
 #ifdef USE_CPU_EMUL_SERVICES
 			compemu_raw_sub_l_mi((uintptr)&emulated_ticks,blocklen);
+#if defined(CPU_arm64)
+			uae_u32 *branchadd=a64_jcc_fwd(NATIVE_CC_GT);
+#else
 			compemu_raw_jcc_b_oponly(NATIVE_CC_GT);
 			uae_u8 *branchadd=get_target();
 			skip_byte();
+#endif
 			raw_dec_sp(STACK_SHADOW_SPACE);
 			compemu_raw_call((uintptr)cpu_do_check_ticks);
 			raw_inc_sp(STACK_SHADOW_SPACE);
+#if defined(CPU_arm64)
+			a64_patch_jcc_fwd(branchadd, get_target());
+#else
 			*branchadd=get_target()-(branchadd+1);
+#endif
 #endif
 
 #ifdef JIT_DEBUG
@@ -4995,9 +5919,9 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 #if 0
 					disasm_m68k_block(start_m68k_thisinst, 1);
 					push_all_nat();
-					compemu_raw_mov_l_mi(uae_p32(&regs.fault_pc), (uintptr)start_m68k_thisinst - MEMBaseDiff);
+					compemu_raw_mov_l_mi(JITMEM(&regs.fault_pc), (uintptr)start_m68k_thisinst - MEMBaseDiff);
 					raw_dec_sp(STACK_SHADOW_SPACE);
-					compemu_raw_call(uae_p32(print_instn));
+					compemu_raw_call(JITMEM(print_instn));
 					raw_inc_sp(STACK_SHADOW_SPACE);
 					pop_all_nat();
 #endif
@@ -5052,7 +5976,11 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 #endif
 
 					if (i < blocklen - 1) {
+#if defined(CPU_arm64)
+						uae_u32* branchadd;
+#else
 						uae_u8* branchadd;
+#endif
 
 						/* if (SPCFLAGS_TEST(SPCFLAG_ALL)) popall_do_nothing() */
 						compemu_raw_mov_l_rm(0, (uintptr)specflags);
@@ -5060,14 +5988,22 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 #if defined(USE_DATA_BUFFER)
 						data_check_end(8, 64);  // just a pessimistic guess...
 #endif
+#if defined(CPU_arm64)
+						branchadd=a64_jcc_fwd(NATIVE_CC_EQ);
+#else
 						compemu_raw_jz_b_oponly();
 						branchadd=get_target();
 						skip_byte();
+#endif
 #ifdef UAE
-						raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+						raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 #endif
 						compemu_raw_jmp((uintptr)popall_do_nothing);
+#if defined(CPU_arm64)
+						a64_patch_jcc_fwd(branchadd, get_target());
+#else
 						*branchadd = get_target() - (branchadd + 1);
+#endif
 					}
 				}
 			}
@@ -5122,7 +6058,11 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 #if defined(USE_DATA_BUFFER)
 				data_check_end(32, 128); // just a pessimistic guess...
 #endif
+#ifdef CPU_arm64
+				compemu_raw_jcc_l_oponly(a64_cc_x86(cc));   /* generated code uses x86 condition numbers */
+#else
 				compemu_raw_jcc_l_oponly(cc);
+#endif
 				branchadd=(uae_u32*)get_target();
 				skip_long();
 
@@ -5130,7 +6070,7 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 				tbi=get_blockinfo_addr_new((void*)t1,1);
 				match_states(tbi);
 #ifdef UAE
-				raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+				raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 				raw_jcc_l_oponly(NATIVE_CC_PL);
 #else
 				compemu_raw_cmp_l_mi8((uintptr)specflags,0);
@@ -5152,7 +6092,7 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 
 				//flush(1); /* Can only get here if was_comp==1 */
 #ifdef UAE
-				raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+				raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 				raw_jcc_l_oponly(NATIVE_CC_PL);
 #else
 				compemu_raw_cmp_l_mi8((uintptr)specflags,0);
@@ -5177,9 +6117,9 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 					r=live.state[PC_P].realreg;
 					compemu_raw_and_l_ri(r,TAGMASK);
 					int r2 = (r==0) ? 1 : 0;
-					compemu_raw_mov_l_ri(r2,(uintptr)popall_do_nothing);
+					raw_mov_q_ri(r2,(uintptr)popall_do_nothing);
 #ifdef UAE
-					raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+					raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(void *),NATIVE_CC_PL);
 #else
 					compemu_raw_cmp_l_mi8((uintptr)specflags,0);
@@ -5196,7 +6136,7 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 					match_states(tbi);
 
 #ifdef UAE
-					raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+					raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 					raw_jcc_l_oponly(NATIVE_CC_PL);
 #else
 					compemu_raw_cmp_l_mi8((uintptr)specflags,0);
@@ -5213,9 +6153,9 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 					compemu_raw_mov_l_rm(r,(uintptr)&regs.pc_p);
 					compemu_raw_and_l_ri(r,TAGMASK);
 					int r2 = (r==0) ? 1 : 0;
-					compemu_raw_mov_l_ri(r2,(uintptr)popall_do_nothing);
+					raw_mov_q_ri(r2,(uintptr)popall_do_nothing);
 #ifdef UAE
-					raw_sub_l_mi(uae_p32(&countdown),scaled_cycles(totcycles));
+					raw_sub_l_mi(JITMEM(&countdown),scaled_cycles(totcycles));
 					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(void *),NATIVE_CC_PL);
 #else
 					compemu_raw_cmp_l_mi8((uintptr)specflags,0);
@@ -5288,6 +6228,40 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 		}
 #endif
 
+#ifdef JIT_SMC_CHECK
+		{
+			uae_u8 *chk;
+			if (jit_smc_n == 0) {
+#if defined(CPU_arm64)
+				/* the nop placed at the start of the block stays */
+#else
+				smc_jmp[0] = 0x0f; smc_jmp[1] = 0x1f; smc_jmp[2] = 0x44; smc_jmp[3] = 0x00; smc_jmp[4] = 0x00;
+#endif
+			} else {
+				uae_u8 *fail = (uae_u8 *)get_target();
+				compemu_raw_mov_l_mi((uintptr)&regs.pc_p,(uintptr)pc_hist[0].location);
+				compemu_raw_jmp((uintptr)popall_smc_miss);
+				chk = (uae_u8 *)get_target();
+				for (int q = 0; q < jit_smc_n; q++) {
+					if (jit_smc_note[q].size == 4)
+						compemu_raw_cmp_l_mi((uintptr)jit_smc_note[q].p, (uintptr)*(const uae_u32 *)jit_smc_note[q].p);
+					else
+						compemu_raw_cmp_w_mi((uintptr)jit_smc_note[q].p, (uintptr)*(const uae_u16 *)jit_smc_note[q].p);
+					compemu_raw_jnz((uintptr)fail);
+				}
+				compemu_raw_jmp((uintptr)smc_body);
+#if defined(CPU_arm64)
+				if (!a64_in_branch_range((uintptr)smc_jmp, (uintptr)chk))
+					jit_abort("JIT AArch64: SMC check out of range");
+				*(uae_u32 *)smc_jmp = a64_b_insn((uintptr)smc_jmp, (uintptr)chk);
+				flush_cpu_icache(smc_jmp, smc_jmp + 4);
+#else
+				uae_s32 rel = (uae_s32)(chk - (smc_jmp + 5));
+				memcpy(smc_jmp + 1, &rel, 4);
+#endif
+			}
+		}
+#endif
 		log_dump();
 		align_target(align_jumps);
 

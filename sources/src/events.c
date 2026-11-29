@@ -276,6 +276,9 @@ void do_cycles_slow(int cycles_to_add)
 		// when there is free time to do so
 		if (event_check_vsync()) {
 			syncline_cnt = 16;
+#ifdef JIT
+			jit_credit = 0;
+#endif
 			return;
 		}
 	}
@@ -284,7 +287,14 @@ void do_cycles_slow(int cycles_to_add)
 		if ((pissoff -= cycles_to_add) >= 0)
 			return;
 
+#ifdef JIT
+		/* pissoff is what is left of the slice that was granted at the
+		 * last reload (jit_credit): count what was really used. */
+		cycles_to_add = jit_credit - pissoff;
+		jit_credit = 0;
+#else
 		cycles_to_add = -pissoff;
+#endif
 		pissoff = 0;
 	} else {
 		pissoff = 0x40000000;
@@ -293,8 +303,12 @@ void do_cycles_slow(int cycles_to_add)
 	while ((nextevent - currcycle) <= cycles_to_add) {
 
 		if (is_syncline) {
-			if (event_check_vsync())
+			if (event_check_vsync()) {
+#ifdef JIT
+				jit_credit = 0;
+#endif
 				return;
+			}
 		}
 
 		cycles_to_add -= (int)(nextevent - currcycle);
@@ -314,6 +328,21 @@ void do_cycles_slow(int cycles_to_add)
 
 	}
 	currcycle += cycles_to_add;
+
+#ifdef JIT
+	if (currprefs.cachesize && !currprefs.cpu_thread) {
+		/* Let the JIT run until the next event is due. */
+		evt_t next = nextevent - currcycle;
+		int credit = next > (evt_t)pissoff_value ? pissoff_value : (int)next;
+		if (credit < 0)
+			credit = 0;
+		/* an interrupt can be taken now: leave the compiled code at the end of the block */
+		if (regs.ipl_pin > regs.intmask)
+			credit = 0;
+		pissoff = credit;
+		jit_credit = credit;
+	}
+#endif
 }
 
 static struct ev2 *last_event2;

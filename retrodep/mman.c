@@ -54,7 +54,9 @@ static int os_64bit = 0;
 #define MAXZ3MEM64 0xF0000000
 
 typedef void * LPVOID;
+#ifndef _WIN32
 typedef size_t SIZE_T;
+#endif
 
 #define IPC_PRIVATE	0x01
 #define IPC_RMID	0x02
@@ -62,8 +64,13 @@ typedef size_t SIZE_T;
 #define IPC_STAT	0x08
 
 #ifndef _WIN32
-#define PAGE_READWRITE			0x00
+#include <sys/mman.h>
+#include <sys/sysinfo.h>
+
+/* Same values as the Windows API, so ab->protectmode (0 == unset) works */
+#define PAGE_NOACCESS			0x01
 #define PAGE_READONLY			0x02
+#define PAGE_READWRITE			0x04
 #define PAGE_EXECUTE_READWRITE	0x40
 
 #define MEM_COMMIT		0x00001000
@@ -72,26 +79,14 @@ typedef size_t SIZE_T;
 #define MEM_RELEASE		0x00008000
 #define MEM_WRITE_WATCH	0x00200000
 
-/* One shmid data structure for each shared memory segment in the system. */
-struct shmid_ds {
-	key_t  key;
-	size_t size;
-	size_t rosize;
-	void   *addr;
-	char   name[MAX_PATH];
-	void   *attached;
-	int    mode;
-	void   *natmembase; /* if != NULL then shmem is shared from natmem */
-	bool   fake;
-	int    maprom;
-};
+#define GetLastError() errno
 
 typedef struct {
 	int dwPageSize;
 } SYSTEM_INFO;
 #endif
 
-static struct shmid_ds shmids[MAX_SHMID];
+static struct uae_shmid_ds shmids[MAX_SHMID];
 uae_u8 *natmem_offset, *natmem_offset_end;
 uae_u32 natmem_reserved_size;
 static uae_u8 *p96mem_offset;
@@ -103,203 +98,104 @@ static uaecptr end_rtg = 0;
 int maxmem;
 bool jit_direct_compatible_memory;
 
-#if defined(HAVE_MMAN)
-#include <sys/mman.h>
-#endif
-
-struct virt_alloc_s;
-typedef struct virt_alloc_s
-{
-	int mapping_size;
-	char* address;
-	struct virt_alloc_s* next;
-	struct virt_alloc_s* prev;
-	int state;
-}virt_alloc;
-static virt_alloc* vm=0;
-
+#ifndef _WIN32
 static void GetSystemInfo(SYSTEM_INFO *si)
 {
-	si->dwPageSize = sysconf(_SC_PAGESIZE); //PAGE_SIZE <asm/page.h>
+	si->dwPageSize = uae_vm_page_size();
 }
+#endif
 
 /*
- * mmap() anonymous space, depending on the system's mmap() style. On systems
- * that use the /dev/zero mapping idiom, zerofd will be set to the file descriptor
- * of the opened /dev/zero.
+ * Minimal VirtualAlloc/VirtualFree/VirtualProtect emulation on top of the
+ * uae_vm_* layer (vm.c).
+ *
+ * The natmem area is reserved with PROT_NONE by uae_vm_reserve(), so
+ * "committing" a range inside it MUST change the protection with mprotect(),
+ * otherwise the first access (by the emulator or by JIT generated code)
+ * ends in SIGSEGV.
  */
-#if defined(MAP_ANON) && !defined(MAP_ANONYMOUS)
-#define MAP_ANONYMOUS MAP_ANON
-#endif
-
-static void *mmap_anon(void *addr, size_t len, int prot, int flags, off_t offset)
+static size_t vm_round(size_t size)
 {
-	void *result;
+	size_t pgsz = uae_vm_page_size();
+	return (size + pgsz - 1) & ~(pgsz - 1);
+}
 
-#if defined(MAP_SHARED) && defined(MAP_PRIVATE)
-	flags = (flags & ~MAP_SHARED) | MAP_PRIVATE;
-#endif
-
-#ifdef MAP_ANONYMOUS
-	/* BSD-style anonymous mapping */
-	result = mmap(addr, len, prot, flags | MAP_ANONYMOUS, -1, offset);
-#else
-	/* SysV-style anonymous mapping */
-	int fd;
-	fd = open("/dev/zero", O_RDWR);
-	if (fd < 0){
-		write_log ( "MMAP: Cannot open /dev/zero for R+W. Error: ");
-		return NULL;
+#ifndef _WIN32
+static int vm_protect_from_win(DWORD flProtect)
+{
+	switch (flProtect) {
+	case PAGE_NOACCESS: return UAE_VM_NO_ACCESS;
+	case PAGE_READONLY: return UAE_VM_READ;
+	case PAGE_EXECUTE_READWRITE: return UAE_VM_READ_WRITE_EXECUTE;
+	case PAGE_READWRITE:
+	default: return UAE_VM_READ_WRITE;
 	}
+}
 
-	result = mmap(addr, len, prot, flags, fd, offset);
-	close(fd);
-#endif /* MAP_ANONYMOUS */
-	if (result == MAP_FAILED) {
-		write_log("MMAPed failed addr: 0x%08X, %d bytes (%d MB)\n",
-					addr, (uae_u32)len, (uae_u32)len / 0x100000);
-	} else {
-		write_log("MMAPed OK range: 0x%08X - 0x%08X, %d bytes (%d MB)\n",
-					PTR_TO_UINT32(result), PTR_TO_UINT32(result) + (uae_u32)len,
-					(uae_u32)len, (uae_u32)len / 0x100000);
+static void *VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD flAllocationType, DWORD flProtect)
+{
+	void *result = NULL;
+	int flags = (flAllocationType & MEM_WRITE_WATCH) ? UAE_VM_WRITE_WATCH : 0;
+
+	if (dwSize == 0)
+		return NULL;
+	dwSize = vm_round(dwSize);
+#if MEMORY_DEBUG > 0
+	write_log("VirtualAlloc Addr: %p, Size: %zu bytes (%zu MB), Type: %x, Protect: %x\n",
+		lpAddress, dwSize, dwSize / 0x100000, (unsigned)flAllocationType, (unsigned)flProtect);
+#endif
+	if (flAllocationType & MEM_RESERVE) {
+		if (lpAddress) {
+			result = uae_vm_reserve_fixed(lpAddress, (uae_u32)dwSize, flags | UAE_VM_32BIT);
+		} else {
+			result = uae_vm_reserve((uae_u32)dwSize, flags);
+		}
+		if (result && (flAllocationType & MEM_COMMIT)) {
+			result = uae_vm_commit(result, (uae_u32)dwSize, vm_protect_from_win(flProtect));
+		}
+	} else if (flAllocationType & MEM_COMMIT) {
+		if (lpAddress) {
+			result = uae_vm_commit(lpAddress, (uae_u32)dwSize, vm_protect_from_win(flProtect));
+		} else {
+			result = uae_vm_alloc((uae_u32)dwSize, flags, vm_protect_from_win(flProtect));
+		}
+	}
+	if (result == NULL) {
+		write_log("VirtualAlloc: %p, %zu bytes failed (errno %d)\n", lpAddress, dwSize, errno);
 	}
 	return result;
 }
 
-static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, DWORD flProtect) {
-#if MEMORY_DEBUG > 0
-	write_log ("VirtualAlloc Addr: 0x%08X, Size: %zu bytes (%d MB), Type: %x, Protect: %d\n", lpAddress, dwSize, dwSize/0x100000, flAllocationType, flProtect);
-#endif
-	void *memory = NULL;
-
-	if ((flAllocationType == MEM_COMMIT && lpAddress == NULL) || flAllocationType & MEM_RESERVE) {
-		memory = malloc(dwSize);
-		if (memory == NULL)
-			write_log ("VirtualAlloc failed errno %d\n", errno);
-#if (MEMORY_DEBUG > 0) && defined(__x86_64__)
-		else if ((uaecptr)memory != (0x00000000ffffffff & (uaecptr)memory))
-			write_log ("VirtualAlloc allocated 64bit high mem at 0x%08x %08x\n",
-						(uae_u32)((uaecptr)memory >> 32),
-						(uae_u32)(0x00000000ffffffff & (uaecptr)memory));
-#endif
-		return memory;
-	} else {
-		return lpAddress;
+static bool VirtualFree(LPVOID lpAddress, SIZE_T dwSize, DWORD dwFreeType)
+{
+	if (lpAddress == NULL)
+		return false;
+	dwSize = vm_round(dwSize);
+	if (dwFreeType & MEM_DECOMMIT) {
+		return dwSize && uae_vm_decommit(lpAddress, (uae_u32)dwSize);
 	}
-
-	void* answer;
-	long pgsz;
-
-	if ((flAllocationType & (MEM_RESERVE | MEM_COMMIT)) == 0) {
-		return NULL;
+	if (dwFreeType & MEM_RELEASE) {
+		/* dwSize is 0 for Windows semantics, caller must pass real size */
+		return dwSize && uae_vm_free(lpAddress, (int)dwSize);
 	}
-
-	if (flAllocationType & MEM_RESERVE && VALUE_TO_PTR(lpAddress) & 0xffff) {
-		dwSize   += VALUE_TO_PTR(lpAddress) &  0xffff;
-		lpAddress = (LPVOID)(VALUE_TO_PTR(lpAddress) & ~0xffff);
-	}
-
-	pgsz = sysconf(_SC_PAGESIZE);
-	if ( flAllocationType & MEM_COMMIT && PTR_TO_UINT32(lpAddress) % pgsz) {
-		dwSize    += PTR_TO_UINT32(lpAddress) % pgsz;
-		lpAddress  = (LPVOID)(VALUE_TO_PTR(lpAddress) - (VALUE_TO_PTR(lpAddress) % pgsz));
-	}
-
-	if (flAllocationType & MEM_RESERVE && dwSize < 0x10000) {
-		dwSize = 0x10000;
-	}
-	if (dwSize % pgsz) {
-		dwSize += pgsz - dwSize % pgsz;
-	}
-
-	if (lpAddress != 0) {
-		//check whether we can allow to allocate this
-		virt_alloc* str = vm;
-		while (str) {
-			if (PTR_TO_UINT32(lpAddress) >= PTR_TO_UINT32(str->address) + str->mapping_size) {
-				str = str->prev;
-				continue;
-			}
-			if (PTR_TO_UINT32(lpAddress) + dwSize <= PTR_TO_UINT32(str->address)) {
-				str = str->prev;
-				continue;
-			}
-			if (str->state == 0) {
-				//FIXME
-				if (   (PTR_TO_UINT32(lpAddress)          >= PTR_TO_UINT32(str->address))
-					&& (PTR_TO_UINT32(lpAddress) + dwSize <= PTR_TO_UINT32(str->address) + str->mapping_size)
-					&& (flAllocationType & MEM_COMMIT)) {
-						write_log ("VirtualAlloc: previously reserved memory 0x%08X\n", lpAddress);
-						return lpAddress; //returning previously reserved memory
-				}
-				write_log ("VirtualAlloc: does not commit or not entirely within reserved, and\n");
-			}
-			write_log ("VirtualAlloc: (0x%08X, %u) overlaps with (0x%08X, %u, state=%d)\n", PTR_TO_UINT32(lpAddress), dwSize, PTR_TO_UINT32(str->address), str->mapping_size, str->state);
-			return NULL;
-		}
-	}
-
-	answer = mmap_anon(lpAddress, dwSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE, 0);
-	if (answer != (void *)-1 && lpAddress && answer != lpAddress) {
-		/* It is dangerous to try mmap() with MAP_FIXED since it does not always detect conflicts or non-allocation and chaos ensues after
-	   	   a successful call but an overlapping or non-allocated region.  */
-		munmap (answer, dwSize);
-		answer = (void *) -1;
-		errno = EINVAL;
-		write_log ("VirtualAlloc: cannot satisfy requested address\n");
-	}
-	if (answer == (void*)-1) {
-		write_log ("VirtualAlloc: mmap(0x%08X, %u) failed with errno=%d\n", PTR_TO_UINT32(lpAddress), dwSize, errno);
-		return NULL;
-	} else {
-		virt_alloc *new_vm = malloc(sizeof(virt_alloc));
-		new_vm->mapping_size = dwSize;
-		new_vm->address = (char*)answer;
-        new_vm->prev = vm;
-		if (flAllocationType == MEM_RESERVE)
-			new_vm->state = 0;
-		else
-			new_vm->state = 1;
-		if (vm)
-			vm->next = new_vm;
-		vm = new_vm;
-		vm->next = 0;
-		write_log ("VirtualAlloc: provides %u bytes starting at 0x%08X\n", dwSize, PTR_TO_UINT32(answer));
-		return answer;
-	}
+	return false;
 }
 
-static bool VirtualFree(LPVOID lpAddress, SIZE_T dwSize, DWORD dwFreeType) {
-	return true;
-	virt_alloc* str = vm;
-	int answer;
-
-#if MEMORY_DEBUG > 0
-	write_log ("VirtualFree: Addr: 0x%08X, Size: %d bytes (%d MB), Type: 0x%08X)\n", PTR_TO_UINT32(lpAddress), dwSize, dwSize/0x100000, dwFreeType);
-#endif
-
-	while (str) {
-		if (lpAddress != str->address) {
-			str = str->prev;
-			continue;
-		}
-
-		answer = munmap(str->address, str->mapping_size);
-		if (str->next) str->next->prev = str->prev;
-		if (str->prev) str->prev->next = str->next;
-		if (vm == str) vm = str->prev;
-		write_log ("VirtualFree: failed munmap(0x%08X, %d)\n", PTR_TO_UINT32(str->address), str->mapping_size);
-		xfree (str);
-		return 0;
-	}
-	write_log ("VirtualFree: ok\n");
-	return -1;
+static bool VirtualProtect(LPVOID lpAddress, SIZE_T dwSize, DWORD flNewProtect, DWORD *lpflOldProtect)
+{
+	/* mprotect() can't tell us the previous state */
+	if (lpflOldProtect)
+		*lpflOldProtect = PAGE_READWRITE;
+	if (dwSize == 0)
+		return false;
+	return uae_vm_protect(lpAddress, (int)vm_round(dwSize), vm_protect_from_win(flNewProtect));
 }
+
+#endif
 
 static uae_u8 *virtualallocwithlock (LPVOID addr, SIZE_T size, DWORD allocationtype, DWORD protect)
 {
-	uae_u8 *p = (uae_u8*)VirtualAlloc (addr, size, allocationtype, protect);
-	return p;
+	return (uae_u8*)VirtualAlloc (addr, size, allocationtype, protect);
 }
 
 static void virtualfreewithlock (LPVOID addr, SIZE_T size, DWORD freetype)
@@ -307,22 +203,32 @@ static void virtualfreewithlock (LPVOID addr, SIZE_T size, DWORD freetype)
 	VirtualFree(addr, size, freetype);
 }
 
+/*
+ * Executable scratch memory. A page-sized header remembers the size so
+ * cache_free() can munmap() the right amount.
+ */
 void cache_free (uae_u8 *cache)
 {
-	virtualfreewithlock (cache, 0, MEM_RELEASE);
+	if (!cache)
+		return;
+	size_t pgsz = uae_vm_page_size();
+	uae_u8 *base = cache - pgsz;
+	size_t total = *(size_t *) base;
+	uae_vm_free(base, (int) total);
 }
 
 uae_u8 *cache_alloc (int size)
 {
-	size = size < sysconf(_SC_PAGESIZE) ? sysconf(_SC_PAGESIZE) : size;
+	size_t pgsz = uae_vm_page_size();
+	size_t total = vm_round(size < (int) pgsz ? pgsz : size) + pgsz;
 
-	void *cache = mmap(0, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
-	if (!cache) {
-		write_log ("Cache_Alloc of %d failed. ERR=%d\n", size, errno);
+	uae_u8 *base = (uae_u8 *) uae_vm_alloc((uae_u32) total, 0, UAE_VM_READ_WRITE_EXECUTE);
+	if (!base) {
+		write_log ("cache_alloc of %d failed. ERR=%d\n", size, errno);
+		return NULL;
 	}
-	return (uae_u8 *) cache;
-
-//fixme:	return virtualallocwithlock (NULL, size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+	*(size_t *) base = total;
+	return base + pgsz;
 }
 
 static uae_u32 lowmem (void)
@@ -387,6 +293,8 @@ static void clear_shm (void)
 	}
 }
 
+static int ortgmem_type[MAX_RTG_BOARDS];
+
 bool preinit_shm (void)
 {
 	uae_u64 total64;
@@ -398,11 +306,8 @@ bool preinit_shm (void)
 #endif
 	uae_u32 max_allowed_mman;
 
-	if (natmem_reserved)
-#ifdef _WIN32
-		VirtualFree (natmem_reserved, 0, MEM_RELEASE);
-#else
-#endif
+	if (natmem_reserved && natmem_reserved_size)
+		uae_vm_free(natmem_reserved, natmem_reserved_size);
 	natmem_reserved = NULL;
 	natmem_offset = NULL;
 #if 0
@@ -442,6 +347,23 @@ bool preinit_shm (void)
 		}
 	}
 #else
+	{
+		/* Linux: physical RAM (+ swap) from sysinfo(); the Windows code
+		 * above was the only one filling these, leaving them uninitialized. */
+		struct sysinfo si_linux;
+		totalphys64 = 0;
+		total64 = 0;
+		if (sysinfo(&si_linux) == 0) {
+			totalphys64 = (uae_u64)si_linux.totalram * si_linux.mem_unit;
+			total64 = totalphys64 + (uae_u64)si_linux.totalswap * si_linux.mem_unit;
+		}
+		if (totalphys64 == 0) {
+			totalphys64 = total64 = (uae_u64)1024 * 1024 * 1024;
+		}
+	}
+	/* force the first init_shm() call to really (re)map everything */
+	for (int i = 0; i < MAX_RTG_BOARDS; i++)
+		ortgmem_type[i] = -1;
 #endif
 	size64 = total64;
 	if (os_64bit) {
@@ -508,8 +430,6 @@ bool preinit_shm (void)
 		DWORD vaflags = MEM_RESERVE | MEM_WRITE_WATCH;
 #ifdef _WIN32
 #ifndef _WIN64
-		if (!os_vista)
-			vaflags |= MEM_TOP_DOWN;
 #endif
 #endif
 		for (;;) {
@@ -846,8 +766,6 @@ static uae_u32 oz3fastmem_size[MAX_RAM_BOARDS];
 static uae_u32 ofastmem_size[MAX_RAM_BOARDS];
 static uae_u32 oz3chipmem_size;
 static uae_u32 ortgmem_size[MAX_RTG_BOARDS];
-static int ortgmem_type[MAX_RTG_BOARDS];
-
 bool init_shm (void)
 {
 	bool changed = false;
@@ -1292,7 +1210,7 @@ void mman_set_barriers(bool disable)
 {
 	addrbank *abprev = NULL;
 	for (int i = 0; i < MEMORY_BANKS; i++) {
-		uaecptr addr = i * 0x10000;
+		uaecptr addr = (uaecptr)i * 0x10000;
 		addrbank *ab = &get_mem_bank(addr);
 		if (ab == abprev) {
 			continue;
@@ -1339,11 +1257,13 @@ int uae_shmdt (const void *shmaddr)
 	return 0;
 }
 
-int uae_shmget (key_t key, size_t size, int shmflg, const TCHAR *name)
+int uae_shmget (uae_key_t key, addrbank *ab, int shmflg)
 {
 	int result = -1;
+	size_t size = ab->reserved_size;
+	const TCHAR *name = ab->label;
 
-	if((key == IPC_PRIVATE) || ((shmflg & IPC_CREAT) && (find_shmkey (key) == -1))) {
+	if ((key == UAE_IPC_PRIVATE) || ((shmflg & UAE_IPC_CREAT) && (find_shmkey (key) == -1))) {
 		write_log (_T("shmget of size %d (%dk) for %s\n"), size, size >> 10, name);
 		if ((result = get_next_shmkey ()) != -1) {
 			shmids[result].size = size;
@@ -1355,18 +1275,18 @@ int uae_shmget (key_t key, size_t size, int shmflg, const TCHAR *name)
 	return result;
 }
 
-int uae_shmctl (int shmid, int cmd, struct shmid_ds *buf)
+int uae_shmctl (int shmid, int cmd, struct uae_shmid_ds *buf)
 {
 	int result = -1;
 
 	if ((find_shmkey (shmid) != -1) && buf) {
 		switch (cmd)
 		{
-		case IPC_STAT:
+		case UAE_IPC_STAT:
 			*buf = shmids[shmid];
 			result = 0;
 			break;
-		case IPC_RMID:
+		case UAE_IPC_RMID:
 			VirtualFree (shmids[shmid].attached, shmids[shmid].size, MEM_DECOMMIT);
 			shmids[shmid].key = -1;
 			shmids[shmid].name[0] = '\0';
@@ -1380,17 +1300,11 @@ int uae_shmctl (int shmid, int cmd, struct shmid_ds *buf)
 	return result;
 }
 
-int mprotect (void *addr, size_t len, int prot)
-{
-	int result = 0;
-	return result;
-}
-
 static ULONG getz2rtgaddr (void)
 {
 	ULONG start;
-	start = changed_prefs.fastmem_size;
-	while (start & (changed_prefs.rtgmem_size - 1) && start < 4 * 1024 * 1024)
+	start = changed_prefs.fastmem[0].size;
+	while (start & (changed_prefs.rtgboards[0].rtgmem_size - 1) && start < 4 * 1024 * 1024)
 		start += 1024 * 1024;
 	return start + 2 * 1024 * 1024;
 }

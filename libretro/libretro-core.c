@@ -1118,6 +1118,22 @@ static void retro_set_core_options()
          "normal"
 #endif
       },
+#ifdef JIT
+      {
+         "puae_jit",
+         "System > CPU JIT",
+         "CPU JIT",
+         "Dynamic recompiler for 68020+ (x86-64 hosts only). Disables 'Cycle-exact' and 'More compatible' CPU modes. Takes effect on restart.",
+         NULL,
+         "system",
+         {
+            { "disabled", NULL },
+            { "enabled", NULL },
+            { NULL, NULL },
+         },
+         "disabled"
+      },
+#endif
       {
          "puae_immediate_blits",
          "System > Immediate/Waiting Blits",
@@ -3950,6 +3966,25 @@ static void update_variables(void)
          }
       }
    }
+
+#ifdef JIT
+   GET_VAR("jit")
+   {
+      if (!strcmp(var.value, "enabled"))
+      {
+         /* JIT requires non cycle-exact, non 'compatible' CPU emulation */
+         strcat(uae_config, "cpu_compatible=false\n");
+         strcat(uae_config, "cpu_cycle_exact=false\n");
+         strcat(uae_config, "cpu_memory_cycle_exact=false\n");
+         strcat(uae_config, "blitter_cycle_exact=false\n");
+         strcat(uae_config, "cachesize=8192\n");
+      }
+      else
+      {
+         strcat(uae_config, "cachesize=0\n");
+      }
+   }
+#endif
 
    GET_VAR("cpu_throttle")
    {
