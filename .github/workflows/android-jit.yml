@@ -1,0 +1,43 @@
+name: Android arm64 (JIT test build)
+
+# Put this file in .github/workflows/android-jit.yml of the repository.
+# It builds the core twice for arm64-v8a: without JIT (reference) and with JIT,
+# and uploads both .so files as downloadable artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master, main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        jit: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show NDK
+        run: |
+          echo "NDK: $ANDROID_NDK_HOME"
+          cat "$ANDROID_NDK_HOME/source.properties" | head -3
+
+      - name: Build (arm64-v8a, HAVE_JIT=${{ matrix.jit }})
+        run: |
+          if [ "${{ matrix.jit }}" = "1" ]; then JIT="HAVE_JIT=1"; else JIT=""; fi
+          "$ANDROID_NDK_HOME/ndk-build" -C jni -j"$(nproc)" APP_ABI=arm64-v8a APP_PLATFORM=android-21 $JIT
+
+      - name: Rename core
+        run: |
+          mkdir -p out
+          cp libs/arm64-v8a/libretro.so out/puae_libretro_android.so
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puae_libretro_android-arm64-jit${{ matrix.jit }}
+          path: out/puae_libretro_android.so
