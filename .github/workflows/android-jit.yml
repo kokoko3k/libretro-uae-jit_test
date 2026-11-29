@@ -48,4 +48,4 @@ jobs:
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           SO=obj/local/arm64-v8a/libretro.so
           "$BIN/llvm-readelf" -n libs/arm64-v8a/libretro.so | grep -i "build id" || true
-          "$BIN/llvm-addr2line" -f -C -i -e "$SO" 0xfb0d04 0x1099ae8 0xf705d8 0xf723b0 0xf70ef8 0x472170 || true
+          "$BIN/llvm-addr2line" -f -C -i -e "$SO" 0xfb0cac 0x109a430 0xf70580 0xf72358 0xf70ea0 0x472118 || true
