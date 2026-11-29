@@ -2654,8 +2654,14 @@ static void align_target(uae_u32 a)
 static inline int isinrom(uintptr addr)
 {
 #ifdef UAE
+#if defined(CPU_arm64)
+	/* host pointers are 64-bit on arm64 (Android): compare them untruncated */
+	return (addr >= (uintptr)kickmem_bank.baseaddr &&
+			addr < (uintptr)(kickmem_bank.baseaddr + 8 * 65536));
+#else
 	return (addr >= uae_p32(kickmem_bank.baseaddr) &&
 			addr < uae_p32(kickmem_bank.baseaddr + 8 * 65536));
+#endif
 #else
 	return ((addr >= (uintptr)ROMBaseHost) && (addr < (uintptr)ROMBaseHost + ROMSize));
 #endif
