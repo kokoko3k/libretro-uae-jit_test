@@ -41,3 +41,11 @@ jobs:
         with:
           name: puae_libretro_android-arm64-jit${{ matrix.jit }}
           path: out/puae_libretro_android.so
+
+      - name: Symbolize crash addresses (debug)
+        if: matrix.jit == 1
+        run: |
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SO=obj/local/arm64-v8a/libretro.so
+          "$BIN/llvm-readelf" -n libs/arm64-v8a/libretro.so | grep -i "build id" || true
+          "$BIN/llvm-addr2line" -f -C -i -e "$SO" 0xfb0d04 0x1099ae8 0xf705d8 0xf723b0 0xf70ef8 0x472170 || true
