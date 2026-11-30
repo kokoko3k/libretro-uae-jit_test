@@ -614,6 +614,17 @@ void jit_abort(const char *format,...) __attribute__((format(printf, 1, 2))) __a
 
 #endif /* UAE */
 
+#if defined(CPU_arm64) && defined(CPU_64_BIT)
+/* The JIT keeps native addresses as their low 32 bits; rebuild the full 64-bit
+ * host pointer (guest memory is one block inside a single 4GB host window) */
+static inline uae_u8 *jit_full_ptr(uae_u32 v)
+{
+	return natmem_offset + (uae_u32)(v - (uae_u32)(uintptr_t)natmem_offset);
+}
+#else
+#define jit_full_ptr(v) ((uae_u8 *)(uintptr_t)(uae_u32)(v))
+#endif
+
 #ifdef CPU_64_BIT
 static inline uae_u32 check_uae_p32(uintptr address, const char *file, int line)
 {

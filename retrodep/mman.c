@@ -413,6 +413,29 @@ bool preinit_shm (void)
 		(void *) 0x90000000, natmem_size, UAE_VM_32BIT | UAE_VM_WRITE_WATCH);
 #endif
 
+#if defined(CPU_arm64) && defined(CPU_64_BIT)
+	/* The JIT keeps native addresses as their low 32 bits only, so the whole
+	 * guest memory block must sit inside one aligned 4GB window of the host
+	 * address space (the upper 32 bits must be the same everywhere). */
+	if (natmem_reserved) {
+		uae_u8 *held[8];
+		int nheld = 0;
+		while (nheld < 8 &&
+			((uintptr_t) natmem_reserved >> 32) != ((uintptr_t) (natmem_reserved + natmem_size - 1) >> 32)) {
+			held[nheld++] = natmem_reserved;
+			natmem_reserved = (uae_u8 *) uae_vm_reserve(natmem_size, UAE_VM_32BIT | UAE_VM_WRITE_WATCH);
+			if (!natmem_reserved)
+				break;
+		}
+		for (int i = 0; i < nheld; i++)
+			uae_vm_free(held[i], natmem_size);
+		if (natmem_reserved &&
+			((uintptr_t) natmem_reserved >> 32) != ((uintptr_t) (natmem_reserved + natmem_size - 1) >> 32)) {
+			uae_vm_free(natmem_reserved, natmem_size);
+			natmem_reserved = NULL;
+		}
+	}
+#endif
 	if (!natmem_reserved) {
 		if (natmem_size <= 768 * 1024 * 1024) {
 			uae_u32 p = 0x78000000 - natmem_size;

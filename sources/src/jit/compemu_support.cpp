@@ -143,6 +143,7 @@ extern "C" {
 #include "uae/log.h"
 }
 
+#include <execinfo.h>
 #if defined(__pie__) || defined (__PIE__)
 #error Position-independent code (PIE) cannot be used with JIT
 #endif
@@ -786,7 +787,7 @@ static inline void invalidate_block(blockinfo* bi)
 	remove_deps(bi);
 }
 
-static inline void create_jmpdep(blockinfo* bi, int i, uae_u32* jmpaddr, uae_u32 target)
+static inline void create_jmpdep(blockinfo* bi, int i, uae_u32* jmpaddr, uintptr target)
 {
 	blockinfo*  tbi=get_blockinfo_addr((void*)(uintptr)target);
 
@@ -3352,10 +3353,21 @@ static void freescratch(void)
  * Memory access and related functions, CREATE time                 *
  ********************************************************************/
 
+#ifdef CPU_arm64
+/* The JIT keeps native addresses as their low 32 bits; rebuild the full 64-bit
+ * host pointer (guest memory is one block inside a single 4GB host window) */
+static inline uintptr a64_full_ptr(uae_u32 v)
+{
+	return (uintptr)NATMEM_OFFSET + (uae_u32)(v - (uae_u32)(uintptr)NATMEM_OFFSET);
+}
+#else
+static inline uintptr a64_full_ptr(uae_u32 v) { return v; }
+#endif
+
 void register_branch(uae_u32 not_taken, uae_u32 taken, uae_u8 cond)
 {
-	next_pc_p=not_taken;
-	taken_pc_p=taken;
+	next_pc_p=a64_full_ptr(not_taken);
+	taken_pc_p=a64_full_ptr(taken);
 	branch_cc=cond;
 }
 
@@ -5697,7 +5709,8 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 			}
 
 			Dif (bi->count!=-1 && bi->status!=BI_NEED_RECOMP) {
-				jit_abort("bi->count=%d, bi->status=%d,bi->optlevel=%d",bi->count,bi->status,bi->optlevel);
+				{ void* bt[20]; int n=backtrace(bt,20); backtrace_symbols_fd(bt,n,2); }
+				jit_abort("bi->count=%d, bi->status=%d,bi->optlevel=%d loc=%p bipc=%p regpc=%p nat=%p h=%p/%p",bi->count,bi->status,bi->optlevel,pc_hist[0].location,bi->pc_p,regs.pc_p,NATMEM_OFFSET,bi->handler_to_use,cache_tags[cl].handler);
 				/* What the heck? We are not supposed to be here! */
 			}
 		}
@@ -6134,7 +6147,8 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 					compemu_raw_jmp_r(r2);
 				}
 				else if (was_comp && isconst(PC_P)) {
-					uintptr v = live.state[PC_P].val;
+					uintptr v = a64_full_ptr(live.state[PC_P].val);
+
 					uae_u32* tba;
 					blockinfo* tbi;
 

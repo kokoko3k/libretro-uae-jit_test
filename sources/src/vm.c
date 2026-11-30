@@ -304,6 +304,7 @@ static void *try_reserve(uintptr_t try_addr, uae_u32 size, int flags)
 	}
 #else
 	int mmap_flags = MAP_PRIVATE | MAP_ANON;
+	if (getenv("PUAE_FORCE_HIGH")) { try_addr = 0; flags &= ~UAE_VM_32BIT; } /* TEST HOOK */
 	address = mmap((void *) try_addr, size, PROT_NONE, mmap_flags, -1, 0);
 	if (address == MAP_FAILED) {
 		return NULL;
