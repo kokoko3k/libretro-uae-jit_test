@@ -331,8 +331,9 @@ include Makefile.common
 
 # Optional JIT: make HAVE_JIT=1 (nothing of this is compiled otherwise)
 ifeq ($(HAVE_JIT),1)
+   LDFLAGS  += -lm
    CFLAGS   += -DJIT -DWANT_JIT -I./sources/src/jit
-   SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c
+   SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c $(EMU)/jit/jit_glue_libretro.c
 endif
 
 OBJECTS     += $(SOURCES_C:.c=.o) $(SOURCES_CXX:.cpp=.o) $(SOURCES_ASM:.S=.o)
