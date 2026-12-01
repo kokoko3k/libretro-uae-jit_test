@@ -806,10 +806,18 @@ LOWFUNC_A64 raw_call(uintptr t)
 
 LOWFUNC_A64 raw_call_r(int r)     { a64_blr(r); }
 
+/* Test hook: -DA64_FORCE_FAR makes every jump to the shared stubs use the long form,
+ * as on Android where the stubs are far from the code cache. */
+#ifdef A64_FORCE_FAR
+#define A64_JMP_NEAR(here, t) 0
+#else
+#define A64_JMP_NEAR(here, t) a64_in_branch_range(here, t)
+#endif
+
 LOWFUNC_A64 raw_jmp(uintptr t)
 {
 	uintptr here = (uintptr)get_target();
-	if (a64_in_branch_range(here, t)) {
+	if (A64_JMP_NEAR(here, t)) {
 		a64_emit(a64_b_insn(here, t));
 	} else {
 		a64_mov64_imm(REG_WORK1, t);
@@ -904,17 +912,24 @@ LOWFUNC_A64 raw_cmov_l_rr(int d, int s, int cc)
 		a64_emit(0x1A800000 | (d << 16) | (c << 12) | (s << 5) | d);                    /* csel wd,ws,wd,cc */
 }
 
-LOWFUNC_A64 raw_jl(uintptr t)
+/* Conditional jump to an absolute target. The condition has to skip the WHOLE jump:
+ * one instruction when the target is in range of 'b', otherwise the 5-instruction
+ * far form (mov x16,#imm64 ; br x16). */
+LOWFUNC_A64 a64_jcc_abs(int cc, uintptr t)
 {
-	raw_jcc_l_oponly(NATIVE_CC_LT);
-	raw_jmp(t);
+	uintptr here = (uintptr)get_target() + 4;
+	if (A64_JMP_NEAR(here, t)) {
+		raw_jcc_l_oponly(cc);
+		a64_emit(a64_b_insn(here, t));
+	} else {
+		a64_emit(0x54000000 | (6 << 5) | (cc ^ 1));         /* b.!cc over the 5 instructions */
+		a64_mov64_imm_fixed(REG_WORK1, t);
+		a64_br(REG_WORK1);
+	}
 }
 
-LOWFUNC_A64 raw_jnz(uintptr t)
-{
-	raw_jcc_l_oponly(NATIVE_CC_NE);
-	raw_jmp(t);
-}
+LOWFUNC_A64 raw_jl(uintptr t)  { a64_jcc_abs(NATIVE_CC_LT, t); }
+LOWFUNC_A64 raw_jnz(uintptr t) { a64_jcc_abs(NATIVE_CC_NE, t); }
 
 /* forward conditional branch with a short displacement, patched later */
 static inline uae_u32 *a64_jcc_fwd(int cc)
