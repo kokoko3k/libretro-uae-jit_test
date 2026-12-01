@@ -143,7 +143,13 @@ extern "C" {
 #include "uae/log.h"
 }
 
-#include <execinfo.h>
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#define PLOG(...) __android_log_print(ANDROID_LOG_INFO, "PUAE-JIT", __VA_ARGS__)
+#else
+#define PLOG(...) do { } while (0)
+#endif
 #if defined(__pie__) || defined (__PIE__)
 #error Position-independent code (PIE) cannot be used with JIT
 #endif
@@ -3922,6 +3928,7 @@ void alloc_cache(void)
 	}
 	vm_protect(compiled_code, cache_size * 1024, VM_PAGE_READ | VM_PAGE_WRITE | VM_PAGE_EXECUTE);
 	
+	PLOG("cache code=%p size=%dKB cache_tags=%p natmem=%p", (void*)compiled_code, cache_size, (void*)cache_tags, (void*)NATMEM_OFFSET);
 	if (compiled_code) {
 		jit_log("<JIT compiler> : actual translation cache size : %d KB at %p-%p", cache_size, compiled_code, compiled_code + cache_size*1024);
 #ifdef USE_DATA_BUFFER
@@ -4318,6 +4325,9 @@ static inline void create_popalls(void)
 	UDISFN(pushall_call_handler, get_target());
 #endif
 #endif
+	PLOG("popallspace=%p pushall=%p do_nothing=%p exec_normal=%p cache_miss=%p recompile=%p checksum=%p exec_nostats=%p end=%p",
+		(void*)popallspace, pushall_call_handler, popall_do_nothing, popall_execute_normal, popall_cache_miss,
+		popall_recompile_block, popall_check_checksum, popall_exec_nostats, (void*)target);
 	// no need to further write into popallspace
 	vm_protect(popallspace, POPALLSPACE_SIZE, VM_PAGE_READ | VM_PAGE_EXECUTE);
 	// No need to flush on x86 (coherent caches); ARM needs it
@@ -5709,7 +5719,6 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 			}
 
 			Dif (bi->count!=-1 && bi->status!=BI_NEED_RECOMP) {
-				{ void* bt[20]; int n=backtrace(bt,20); backtrace_symbols_fd(bt,n,2); }
 				jit_abort("bi->count=%d, bi->status=%d,bi->optlevel=%d loc=%p bipc=%p regpc=%p nat=%p h=%p/%p",bi->count,bi->status,bi->optlevel,pc_hist[0].location,bi->pc_p,regs.pc_p,NATMEM_OFFSET,bi->handler_to_use,cache_tags[cl].handler);
 				/* What the heck? We are not supposed to be here! */
 			}
@@ -6308,6 +6317,15 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 		flush_cpu_icache((void *)current_block_start_target, (void *)target);
 		current_compile_p=get_target();
 		raise_in_cl_list(bi);
+		{
+			static int plog_n = 0;
+			if (plog_n < 60) {
+				plog_n++;
+				PLOG("blk#%d pc_p=%p cl=%x start=%p handler=%p direct=%p hdu=%p tag=%p len=%d", plog_n,
+					(void*)pc_hist[0].location, (unsigned)cl, (void*)current_block_start_target, (void*)bi->handler,
+					(void*)bi->direct_handler, (void*)bi->handler_to_use, (void*)cache_tags[cl].handler, blocklen);
+			}
+		}
 #ifdef UAE
 		bi->nexthandler=current_compile_p;
 #endif
