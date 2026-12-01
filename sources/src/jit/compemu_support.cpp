@@ -150,6 +150,15 @@ extern "C" {
 #else
 #define PLOG(...) do { } while (0)
 #endif
+
+#ifdef JIT_STATS
+extern "C" { volatile unsigned long long jit_st[10]; }
+static inline void jit_st_instr(int n) { jit_st[6] += n; }
+#define JST(i) (jit_st[i]++)
+#else
+#define JST(i) do { } while (0)
+static inline void jit_st_instr(int) { }
+#endif
 #if defined(__pie__) || defined (__PIE__)
 #error Position-independent code (PIE) cannot be used with JIT
 #endif
@@ -4049,6 +4058,7 @@ extern "C" void jit_note_code_bytes(const void *p, int size)
 static void* popall_smc_miss=NULL;
 static void smc_miss(void)
 {
+	JST(0);
 	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
 	if (bi) {
 		invalidate_block(bi);
@@ -4062,6 +4072,7 @@ extern "C" void jit_note_code_bytes(const void *, int) { }
 
 static void recompile_block(void)
 {
+	JST(1);
 	/* An existing block's countdown code has expired. We need to make
 	   sure that execute_normal doesn't refuse to recompile due to a
 	   perceived cache miss... */
@@ -4075,6 +4086,7 @@ static void recompile_block(void)
 }
 static void cache_miss(void)
 {
+	JST(2);
 	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
 #if COMP_DEBUG
 	uae_u32     cl=cacheline(regs.pc_p);
@@ -4150,6 +4162,7 @@ static int called_check_checksum(blockinfo* bi)
 
 static void check_checksum(void)
 {
+	JST(3);
 	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
 	uae_u32     cl=cacheline(regs.pc_p);
 	blockinfo*  bi2=get_blockinfo(cl);
@@ -4168,8 +4181,10 @@ static void check_checksum(void)
 		return;
 	}
 
-	if (!block_check_checksum(bi))
+	if (!block_check_checksum(bi)) {
+		JST(7);
 		execute_normal();
+	}
 }
 
 static inline void match_states(blockinfo* bi)
@@ -5405,6 +5420,7 @@ static void flush_icache_none(int v)
 
 void flush_icache_hard(int v)
 {
+	JST(4);
 	blockinfo* bi, *dbi;
 
 #ifndef UAE
@@ -5651,6 +5667,7 @@ static void print_inst(void)
 #ifdef UAE
 void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
 {
+	JST(5); jit_st_instr(blocklen);
 	if (cache_enabled && compiled_code && currprefs.cpu_model >= 68020) {
 		/* Self-modifying code inside a block: the block is recorded by
 		 * interpreting it, but translated from memory afterwards. If the
@@ -5661,7 +5678,14 @@ void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
 		 * all compiled blocks, since an older one may hold stale code. */
 		for (int k = 0; k < blocklen; k++) {
 			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
-				flush_icache_hard(3);
+				/* Blocks compiled earlier verify their own code bytes before running
+				 * (JIT_SMC_CHECK), so only the block starting here needs dropping;
+				 * a full flush would recompile everything over and over. */
+				blockinfo* sb = get_blockinfo_addr(pc_hist[k].location);
+				if (sb) {
+					invalidate_block(sb);
+					raise_in_cl_list(sb);
+				}
 				if (k == 0)
 					return;
 				totcycles = totcycles / blocklen * k;
