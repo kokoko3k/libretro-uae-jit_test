@@ -6229,7 +6229,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 				raw_jcc_l_oponly(9);
 				tba=(uae_u32*)get_target();
-				emit_long(get_handler(t1)-PTR_TO_UINT32(tba+4));
+				emit_long(get_handler(t1)-(PTR_TO_UINT32(tba)+4));
 				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),t1);
 				//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 				raw_jmp(VALUE_TO_PTR(popall_do_nothing));
@@ -6246,7 +6246,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 				raw_jcc_l_oponly(9);
 				tba=(uae_u32*)get_target();
-				emit_long(get_handler(t2)-PTR_TO_UINT32(tba+4));
+				emit_long(get_handler(t2)-(PTR_TO_UINT32(tba)+4));
 				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),t2);
 				//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 				raw_jmp(VALUE_TO_PTR(popall_do_nothing));
