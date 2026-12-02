@@ -3930,6 +3930,8 @@ static void update_variables(void)
          strcat(uae_config, "blitter_cycle_exact=false\n");
          strcat(uae_config, "cachesize=8192\n");
          strcat(uae_config, "comp_trustbyte=direct\ncomp_trustword=direct\ncomp_trustlong=direct\ncomp_trustnaddr=direct\n");
+         /* direct memory access needs 32 bit addressing */
+         strcat(uae_config, "cpu_24bit_addressing=false\n");
       }
       else
       {
