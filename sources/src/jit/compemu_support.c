@@ -6232,7 +6232,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 
 				align_target(16);
 				/* not-predicted outcome */
-				*branchadd = PTR_TO_UINT32(get_target()) - PTR_TO_UINT32(branchadd) + 4;
+				*branchadd = PTR_TO_UINT32(get_target()) - (PTR_TO_UINT32(branchadd) + 4);
 				live=tmp; /* Ouch again */
 				tbi=get_blockinfo_addr_new((void*)VALUE_TO_PTR(t2),1);
 				match_states(&(tbi->env));

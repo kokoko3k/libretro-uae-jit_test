@@ -29,7 +29,7 @@
 #include "custom.h"
 #include "newcpu.h"
 
-#if defined(__LIBRETRO__) && !defined(NATMEM_OFFSET) /* with the JIT, retrodep/memory.c provides this */
+#ifdef __LIBRETRO__
 #ifndef PAGE_READONLY
 #define PAGE_READONLY           0x02
 #endif

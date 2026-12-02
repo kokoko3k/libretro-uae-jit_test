@@ -332,7 +332,7 @@ include Makefile.common
 # Optional JIT: make HAVE_JIT=1 (nothing of this is compiled otherwise)
 ifeq ($(HAVE_JIT),1)
    LDFLAGS  += -lm
-   CFLAGS   += -DJIT -DWANT_JIT -I./sources/src/jit
+   CFLAGS   += -DJIT -DWANT_JIT -I./sources/src/jit -include ./sources/src/jit/jit_conf_libretro.h
    SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c $(EMU)/jit/jit_glue_libretro.c
 endif
 

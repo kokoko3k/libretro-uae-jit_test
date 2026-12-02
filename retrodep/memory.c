@@ -971,25 +971,7 @@ void unprotect_maprom (void)
 	}
 }
 
-void protect_roms (bool protect)
-{
-	if (protect) {
-		// protect only if JIT enabled, always allow unprotect
-		if (!currprefs.cachesize || currprefs.comptrustbyte || currprefs.comptrustword || currprefs.comptrustlong)
-			return;
-	}
-	struct shmid_ds *shm;
-	for (int i = 0; i < MAX_SHMID; i++) {
-		DWORD old;
-		shm = &shmids[i];
-		if (shm->mode != PAGE_READONLY)
-			continue;
-		if (!shm->attached || !shm->rosize)
-			continue;
-		if (shm->maprom < 0 && protect)
-			continue;
-	}
-}
+/* protect_roms() is already provided (as a no-op) by akiko.c under __LIBRETRO__ */
 
 int my_shmdt (const void *shmaddr)
 {
