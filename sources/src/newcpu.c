@@ -5111,6 +5111,12 @@ void m68k_go (int may_quit)
 #endif
 		run_func ();
 		unset_special (SPCFLAG_BRK | SPCFLAG_MODE_CHANGE);
+#ifdef WANT_JIT
+		/* retro_flush_screen() raises flag 1 to leave the cpu loop at the end
+		 * of a frame; if it stays set, the JIT ends every block after a
+		 * single instruction. */
+		unset_special (1);
+#endif
 
 #ifdef __LIBRETRO__
 		if (libretro_frame_end)

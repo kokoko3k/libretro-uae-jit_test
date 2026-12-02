@@ -5355,9 +5355,14 @@ STATIC_INLINE unsigned int cft_map (unsigned int f)
 
 void set_cache_state(int enabled)
 {
-	if (enabled!=letit)
+	/* The CACR instruction cache enable bit only changes the timing of a real
+	 * CPU: the translated code is equally valid with the cache off. Programs
+	 * (e.g. WHDLoad slaves) often switch it off, and honouring that would
+	 * disable the JIT for good (and make every block be interpreted). */
+	(void)enabled;
+	if (!letit)
 		flush_icache_hard(0, 3);
-	letit=enabled;
+	letit=1;
 }
 
 int get_cache_state(void)
