@@ -165,7 +165,11 @@ addrbank *mem_banks[MEMORY_BANKS];
 #if defined(JIT) && defined(__x86_64__)
 uae_u8 **baseaddr;
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 /* JIT generated code reaches these tables through 32-bit absolute addresses,
  * which is impossible for static data of a position independent shared
  * object. Allocate them below 2GB before anything uses them. */
@@ -174,11 +178,17 @@ static void *alloc_below_2gb(size_t size)
 	/* top of the first 2GB; the area from 16MB up is used by the Amiga memory */
 	uintptr_t hint;
 	for (hint = 0x7ff00000; hint > 0x70000000; hint -= 0x00100000) {
+#ifdef _WIN32
+		void *p = VirtualAlloc((void *) hint, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+		if (p)
+			return p;
+#else
 		void *p = mmap((void *) hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (p == (void *) hint)
 			return p;
 		if (p != MAP_FAILED)
 			munmap(p, size);
+#endif
 	}
 	return NULL;
 }

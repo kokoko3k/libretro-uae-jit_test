@@ -70,8 +70,9 @@
 #define REG_RESULT EAX_INDEX
 
 /* The registers subroutines take their first and second argument in */
-#ifdef _WIN32
-/* Handle the _fastcall parameters of ECX and EDX */
+#ifdef _WIN64
+/* Microsoft x64 convention: first two arguments in RCX and RDX (32 bit Windows
+ * uses the regparm(3) convention of jit_conf_libretro.h, like Linux x86-32) */
 #define REG_PAR1 ECX_INDEX
 #define REG_PAR2 EDX_INDEX
 #elif defined(CPU_x86_64)
@@ -1973,6 +1974,9 @@ static void raw_init_cpu(void)
 }
 
 #ifndef UAE
+#ifndef __attribute_noinline__
+#define __attribute_noinline__ __attribute__((noinline))
+#endif
 static void __attribute_noinline__ prevent_redzone_use(void) {}
 
 static bool target_check_bsf(void)

@@ -26,6 +26,16 @@ uae_u32 max_z3fastmem;
 
 #include "include/newcpu.h"
 
+#ifdef _WIN32
+/* This file emulates a few Win32 calls on top of POSIX; on Windows keep the
+ * emulation apart from the real ones declared by <windows.h>. */
+#define SYSTEM_INFO jit_emu_SYSTEM_INFO
+#define GetSystemInfo jit_emu_GetSystemInfo
+#define VirtualAlloc jit_emu_VirtualAlloc
+#define VirtualFree jit_emu_VirtualFree
+#define SIZE_T jit_emu_SIZE_T
+#endif
+
 #define MEMORY_DEBUG 0
 
 typedef int BOOL;

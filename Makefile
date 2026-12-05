@@ -334,6 +334,10 @@ ifeq ($(HAVE_JIT),1)
    LDFLAGS  += -lm
    CFLAGS   += -DJIT -DWANT_JIT -I./sources/src/jit -include ./sources/src/jit/jit_conf_libretro.h
    SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c $(EMU)/jit/jit_glue_libretro.c
+   ifeq ($(platform),win)
+      CFLAGS   += -I./sources/src/jit/winshim
+      SOURCES_C += $(EMU)/jit/jit_win_libretro.c
+   endif
 endif
 
 OBJECTS     += $(SOURCES_C:.c=.o) $(SOURCES_CXX:.cpp=.o) $(SOURCES_ASM:.S=.o)

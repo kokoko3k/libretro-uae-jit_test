@@ -22,7 +22,11 @@
 #endif
 extern uae_u8 *natmem_offset;
 static uae_u8 *veccode;
+#ifdef _WIN32
+static void jitwin_install_vec(void);
+#else
 static void vec(int sig, siginfo_t* info, void* _ct);
+#endif
 #include "misc.h"
 
 //#define NATMEM_OFFSETX (uae_u32)NATMEM_OFFSET
@@ -139,7 +143,9 @@ static uae_s32 nextused[VREGS];
 
 static uae_u8 *popallspace = NULL;
 
+#ifndef _WIN32
 struct sigaction *saved_handler;
+#endif
 
 uae_u32 m68k_pc_offset;
 
@@ -5491,18 +5497,24 @@ void alloc_cache(void)
 
 	if (canbang) {
 		/* Set up signal handler to catch illegal natmem accesses */
+#ifdef _WIN32
+		jitwin_install_vec();
+#else
 		struct sigaction act;
 		act.sa_sigaction = vec;
 		sigemptyset (&act.sa_mask);
 		act.sa_flags = SA_SIGINFO;
 		sigaction (SIGSEGV, &act, NULL);
+#endif
 
 		/* Cache for generating illegal natmem access handler. */
 		if (veccode == NULL)
 			veccode = cache_alloc (256);
 		if (!veccode) {
 			canbang = 0;
+#ifndef _WIN32
 			sigaction (SIGSEGV, saved_handler, 0);
+#endif
 		} else
 			write_log ("JIT: Enabled direct memory access.\n");
 	}
@@ -5945,11 +5957,15 @@ void build_comp(void)
 	raw_init_cpu();
 
 	write_log (_T("JIT: Setting signal handler\n"));
+#ifdef _WIN32
+	jitwin_install_vec();
+#else
 	struct sigaction act;
 	act.sa_sigaction = vec;
 	sigemptyset(&act.sa_mask);
 	act.sa_flags = SA_SIGINFO;
 	sigaction(SIGSEGV, &act, 0);
+#endif
 
 	write_log (_T("JIT: Building Compiler function table\n"));
 	for (opcode = 0; opcode < 65536; opcode++) {

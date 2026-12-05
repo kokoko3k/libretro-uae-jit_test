@@ -10,23 +10,51 @@
  * The generated code swaps the bytes right after a load and right before a
  * store, so the value of the register is the swapped one.
  *
- * Included by compemu_support.c. */
+/* Included by compemu_support.c. */
 
+#ifdef _WIN32
+#include <windows.h>
+typedef struct _CONTEXT JSEGV_CTX;
+typedef uintptr_t jsegv_greg_t;
+#ifdef __x86_64__
+static jsegv_greg_t *jsegv_slot(JSEGV_CTX *c, int i)
+{
+	DWORD64 *r[16] = { &c->Rax, &c->Rcx, &c->Rdx, &c->Rbx, &c->Rsp, &c->Rbp, &c->Rsi, &c->Rdi,
+		&c->R8, &c->R9, &c->R10, &c->R11, &c->R12, &c->R13, &c->R14, &c->R15 };
+	return (jsegv_greg_t *)r[i];
+}
+#define JSEGV_IP_GET(c) ((uintptr_t)(c)->Rip)
+#define JSEGV_IP_SET(c, v) ((c)->Rip = (DWORD64)(v))
+#else
+static jsegv_greg_t *jsegv_slot(JSEGV_CTX *c, int i)
+{
+	DWORD *r[8] = { &c->Eax, &c->Ecx, &c->Edx, &c->Ebx, &c->Esp, &c->Ebp, &c->Esi, &c->Edi };
+	return (jsegv_greg_t *)r[i];
+}
+#define JSEGV_IP_GET(c) ((uintptr_t)(c)->Eip)
+#define JSEGV_IP_SET(c, v) ((c)->Eip = (DWORD)(v))
+#endif
+#else
 #include <signal.h>
 #include <ucontext.h>
-
+typedef ucontext_t JSEGV_CTX;
+typedef greg_t jsegv_greg_t;
 #ifdef __x86_64__
-#define JSEGV_IP REG_RIP
 static const int jsegv_regs[16] = {
 	REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI, REG_RDI,
 	REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15
 };
+#define JSEGV_IP REG_RIP
 #else
-#define JSEGV_IP REG_EIP
 static const int jsegv_regs[16] = {
 	REG_EAX, REG_ECX, REG_EDX, REG_EBX, REG_ESP, REG_EBP, REG_ESI, REG_EDI,
 	0, 0, 0, 0, 0, 0, 0, 0
 };
+#define JSEGV_IP REG_EIP
+#endif
+static jsegv_greg_t *jsegv_slot(JSEGV_CTX *c, int i) { return &c->uc_mcontext.gregs[jsegv_regs[i]]; }
+#define JSEGV_IP_GET(c) ((uintptr_t)(c)->uc_mcontext.gregs[JSEGV_IP])
+#define JSEGV_IP_SET(c, v) ((c)->uc_mcontext.gregs[JSEGV_IP] = (jsegv_greg_t)(v))
 #endif
 
 static void jsegv_fail(const uae_u8 *ip, const char *why, void *addr)
@@ -38,12 +66,10 @@ static void jsegv_fail(const uae_u8 *ip, const char *why, void *addr)
 	abort();
 }
 
-static void vec(int sig, siginfo_t *info, void *_ct)
+static void jsegv_handle(JSEGV_CTX *ctx, void *fault)
 {
-	ucontext_t *ctx = (ucontext_t *)_ct;
-	const uae_u8 *ip = (const uae_u8 *)(uintptr_t)ctx->uc_mcontext.gregs[JSEGV_IP];
+	const uae_u8 *ip = (const uae_u8 *)JSEGV_IP_GET(ctx);
 	const uae_u8 *p = ip;
-	void *fault = info->si_addr;
 	int opsize16 = 0, rex = 0;
 	int op, modrm, mod, rm, reg, size, store = 0, immstore = 0, ext = 0, sx = 0;
 	uae_u32 addr, val;
@@ -101,9 +127,9 @@ static void vec(int sig, siginfo_t *info, void *_ct)
 			else if (size == 2) { val = p[0] | (p[1] << 8); p += 2; }
 			else { val = p[0] | (p[1] << 8) | (p[2] << 16) | ((uae_u32)p[3] << 24); p += 4; }
 		} else if (size == 1 && !rex && reg >= 4 && reg < 8) {
-			val = (ctx->uc_mcontext.gregs[jsegv_regs[reg - 4]] >> 8) & 0xff;
+			val = ((*jsegv_slot(ctx, reg - 4)) >> 8) & 0xff;
 		} else {
-			val = (uae_u32)ctx->uc_mcontext.gregs[jsegv_regs[reg]];
+			val = (uae_u32)(*jsegv_slot(ctx, reg));
 		}
 		switch (size) {
 		case 1: put_byte(addr, val & 0xff); break;
@@ -122,21 +148,48 @@ static void vec(int sig, siginfo_t *info, void *_ct)
 		}
 		if (ext) {
 			if (sx) val = (size == 1) ? (uae_u32)(uae_s32)(uae_s8)val : (uae_u32)(uae_s32)(uae_s16)val;
-			ctx->uc_mcontext.gregs[jsegv_regs[reg]] = (greg_t)(opsize16 ? val & 0xffff : val);
+			(*jsegv_slot(ctx, reg)) = (jsegv_greg_t)(opsize16 ? val & 0xffff : val);
 		} else if (size == 1) {
 			if (!rex && reg >= 4 && reg < 8) {
-				greg_t *g = &ctx->uc_mcontext.gregs[jsegv_regs[reg - 4]];
-				*g = (*g & ~(greg_t)0xff00) | ((greg_t)(val & 0xff) << 8);
+				jsegv_greg_t *g = jsegv_slot(ctx, reg - 4);
+				*g = (*g & ~(jsegv_greg_t)0xff00) | ((jsegv_greg_t)(val & 0xff) << 8);
 			} else {
-				greg_t *g = &ctx->uc_mcontext.gregs[jsegv_regs[reg]];
-				*g = (*g & ~(greg_t)0xff) | (val & 0xff);
+				jsegv_greg_t *g = jsegv_slot(ctx, reg);
+				*g = (*g & ~(jsegv_greg_t)0xff) | (val & 0xff);
 			}
 		} else if (size == 2) {
-			greg_t *g = &ctx->uc_mcontext.gregs[jsegv_regs[reg]];
-			*g = (*g & ~(greg_t)0xffff) | (val & 0xffff);
+			jsegv_greg_t *g = jsegv_slot(ctx, reg);
+			*g = (*g & ~(jsegv_greg_t)0xffff) | (val & 0xffff);
 		} else {
-			ctx->uc_mcontext.gregs[jsegv_regs[reg]] = (greg_t)(uae_u32)val;
+			(*jsegv_slot(ctx, reg)) = (jsegv_greg_t)(uae_u32)val;
 		}
 	}
-	ctx->uc_mcontext.gregs[JSEGV_IP] = (greg_t)(uintptr_t)p;
+	JSEGV_IP_SET(ctx, p);
 }
+
+#ifdef _WIN32
+static LONG CALLBACK jitwin_vec(EXCEPTION_POINTERS *ep)
+{
+	const uae_u8 *ip;
+	if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+		return EXCEPTION_CONTINUE_SEARCH;
+	ip = (const uae_u8 *)JSEGV_IP_GET(ep->ContextRecord);
+	if (ip < compiled_code || ip > current_compile_p)
+		return EXCEPTION_CONTINUE_SEARCH;
+	jsegv_handle(ep->ContextRecord, (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+	return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void jitwin_install_vec(void)
+{
+	static int done;
+	if (!done) {
+		AddVectoredExceptionHandler(1, jitwin_vec);
+		done = 1;
+	}
+}
+#else
+static void vec(int sig, siginfo_t *info, void *_ct)
+{
+	jsegv_handle((ucontext_t *)_ct, info->si_addr);
+}
+#endif

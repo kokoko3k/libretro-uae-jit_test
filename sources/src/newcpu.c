@@ -4352,9 +4352,7 @@ static void m68k_run_jit (void)
 			set_special (SPCFLAG_INT);
 		}
 		if (regs.spcflags) {
-			/* a big budget lets a blitter that blocks the cpu run to its end in
-			 * this one call; with 0 it was not advanced at all */
-			if (do_specialties (1 << 24)) {
+			if (do_specialties (1 << 24)) { /* big budget: a cpu-blocking blitter runs to its end in this call */
 				return;
 			}
 		}
