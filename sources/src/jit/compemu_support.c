@@ -6578,12 +6578,37 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),PTR_TO_UINT32(pc_hist[0].location));
 				raw_jmp(PTR_TO_UINT32(popall_smc_miss));
 				chk = (uae_u8 *)get_target();
-				for (q = 0; q < jit_smc_n; q++) {
-					if (jit_smc_note[q].size == 4)
-						raw_cmp_l_mi(PTR_TO_UINT32(jit_smc_note[q].p), (uae_u32)*(const uae_u32 *)jit_smc_note[q].p);
-					else
-						raw_cmp_w_mi(PTR_TO_UINT32(jit_smc_note[q].p), (uae_u32)*(const uae_u16 *)jit_smc_note[q].p);
-					raw_jnz(PTR_TO_UINT32(fail));
+				/* join the noted words that touch or overlap into runs, and check
+				 * each run with as few (32 bit) compares as possible */
+				{
+					int a, b;
+					for (a = 1; a < jit_smc_n; a++) { /* insertion sort by address */
+						typeof(jit_smc_note[0]) t = jit_smc_note[a];
+						for (b = a; b > 0 && jit_smc_note[b - 1].p > t.p; b--)
+							jit_smc_note[b] = jit_smc_note[b - 1];
+						jit_smc_note[b] = t;
+					}
+					q = 0;
+					while (q < jit_smc_n) {
+						const uae_u8 *start = jit_smc_note[q].p;
+						const uae_u8 *end = start + jit_smc_note[q].size;
+						const uae_u8 *c;
+						for (q++; q < jit_smc_n && jit_smc_note[q].p <= end; q++) {
+							const uae_u8 *e2 = jit_smc_note[q].p + jit_smc_note[q].size;
+							if (e2 > end)
+								end = e2;
+						}
+						for (c = start; c < end; ) {
+							if (end - c >= 4) {
+								raw_cmp_l_mi(PTR_TO_UINT32(c), (uae_u32)*(const uae_u32 *)c);
+								c += 4;
+							} else {
+								raw_cmp_w_mi(PTR_TO_UINT32(c), (uae_u32)*(const uae_u16 *)c);
+								c += 2;
+							}
+							raw_jnz(PTR_TO_UINT32(fail));
+						}
+					}
 				}
 				raw_jmp(PTR_TO_UINT32(smc_body));
 				rel = (uae_s32)(chk - (smc_jmp + 5));
