@@ -81,7 +81,13 @@ enum {
 };
 
 extern int pissoff_value;
-extern signed long pissoff;
+#if defined(JIT) && defined(__x86_64__)
+/* the generated block prologue decrements it with a 32 bit instruction */
+#define PISSOFF_T int
+#else
+#define PISSOFF_T long
+#endif
+extern signed PISSOFF_T pissoff;
 #ifdef JIT
 /* cycles granted to the JIT at the last reload of pissoff (see events.c) */
 extern signed long jit_credit;

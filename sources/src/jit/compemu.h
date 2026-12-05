@@ -27,10 +27,31 @@
 typedef uae_u64 uintptr;
 #else
 typedef uae_u32 uintptr;
+typedef uae_s32 intptr;
 #endif
 #endif // 0
 
 #include "sysdeps.h"
+
+#ifndef UNUSED
+#define UNUSED(x) (void)(x)
+#endif
+#ifdef CPU_64_BIT
+typedef uae_u64 uintptr;
+typedef uae_s64 intptr;
+#define JITPTR (uintptr)
+#define JITMEM(x) ((uintptr)(x))
+#else
+typedef uae_u32 uintptr;
+typedef uae_s32 intptr;
+#define JITPTR (uae_u32)(uintptr)
+#define JITMEM(x) ((uae_u32)(uintptr)(x))
+#endif
+#ifdef CPU_64_BIT
+/* host pointers used as memory operands must keep their full width */
+#undef PTR_TO_UINT32
+#define PTR_TO_UINT32(p) ((uintptr)(p))
+#endif
 
 /* Now that we do block chaining, and also have linked lists on each tag,
    TAGMASK can be much smaller and still do its job. Saves several megs
@@ -48,9 +69,21 @@ typedef struct {
   uae_u16* location;
   uae_u8  cycles;
   uae_u8  specmem;
-  uae_u8  dummy2;
-  uae_u8  dummy3;
+  uae_u8  ilen;
+  uae_u16 snap[5];
 } cpu_history;
+
+/* Bytes of an instruction as the interpreter saw it while recording a block
+ * (the recorded run may overwrite instructions that follow in the same block). */
+static inline void jit_snap_begin(cpu_history *h)
+{
+	memcpy(h->snap, h->location, sizeof h->snap);
+}
+static inline void jit_snap_end(cpu_history *h, const void *pc_p_after)
+{
+	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
+	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
+}
 
 struct blockinfo_t;
 
@@ -59,7 +92,7 @@ typedef union {
     struct blockinfo_t* bi;
 } cacheline;
 
-extern signed long pissoff;
+extern signed PISSOFF_T pissoff;
 
 #define USE_OPTIMIZER 0
 #define USE_LOW_OPTIMIZER 0
@@ -142,7 +175,11 @@ int check_for_cache_miss (void);
 #define scaled_cycles(x) (currprefs.m68k_speed==-1?(((x)/SCALE)?(((x)/SCALE<MAXCYCLES?((x)/SCALE):MAXCYCLES)):1):(x))
 
 extern uae_u32 needed_flags;
+#ifdef CPU_64_BIT
+extern cacheline *cache_tags;
+#else
 extern cacheline cache_tags[];
+#endif
 extern uae_u8* comp_pc_p;
 extern uae_u8* pushall_call_handler;
 
@@ -284,9 +321,24 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
+#ifdef CPU_64_BIT
+#define MEMADDR uintptr
+#define MEMR uintptr
+#define MEMW uintptr
+#define MEMRW uintptr
+#else
+#define MEMADDR uae_s32
 #define MEMR uae_u32
 #define MEMW uae_u32
 #define MEMRW uae_u32
+#endif
+#define MEMPTR   uintptr
+#define MEMPTRR  MEMPTR
+#define MEMPTRW  MEMPTR
+#define MEMPTRRW MEMPTR
+#define RR1 uae_u32
+#define RR2 uae_u32
+#define RR4 uae_u32
 
 #define FW   uae_u32
 #define FR   uae_u32
@@ -319,12 +371,12 @@ DECLARE(bts_l_ri(RW4 r, IMM i));
 DECLARE(bts_l_rr(RW4 r, R4 b));
 DECLARE(btr_l_ri(RW4 r, IMM i));
 DECLARE(btr_l_rr(RW4 r, R4 b));
-DECLARE(mov_l_rm(W4 d, IMM s));
+DECLARE(mov_l_rm(W4 d, MEMADDR s));
 DECLARE(call_r(R4 r));
-DECLARE(sub_l_mi(IMM d, IMM s));
-DECLARE(mov_l_mi(IMM d, IMM s));
-DECLARE(mov_w_mi(IMM d, IMM s));
-DECLARE(mov_b_mi(IMM d, IMM s));
+DECLARE(sub_l_mi(MEMADDR d, IMM s));
+DECLARE(mov_l_mi(MEMADDR d, IMM s));
+DECLARE(mov_w_mi(MEMADDR d, IMM s));
+DECLARE(mov_b_mi(MEMADDR d, IMM s));
 DECLARE(rol_b_ri(RW1 r, IMM i));
 DECLARE(rol_w_ri(RW2 r, IMM i));
 DECLARE(rol_l_ri(RW4 r, IMM i));
@@ -356,14 +408,14 @@ DECLARE(shra_l_ri(RW4 r, IMM i));
 DECLARE(shra_w_ri(RW2 r, IMM i));
 DECLARE(shra_b_ri(RW1 r, IMM i));
 DECLARE(setcc(W1 d, IMM cc));
-DECLARE(setcc_m(IMM d, IMM cc));
+DECLARE(setcc_m(MEMADDR d, IMM cc));
 DECLARE(cmov_b_rr(RW1 d, R1 s, IMM cc));
 DECLARE(cmov_w_rr(RW2 d, R2 s, IMM cc));
 DECLARE(cmov_l_rr(RW4 d, R4 s, IMM cc));
-DECLARE(cmov_l_rm(RW4 d, IMM s, IMM cc));
+DECLARE(cmov_l_rm(RW4 d, MEMADDR s, IMM cc));
 DECLARE(bsf_l_rr(W4 d, R4 s));
-DECLARE(pop_m(IMM d));
-DECLARE(push_m(IMM d));
+DECLARE(pop_m(MEMADDR d));
+DECLARE(push_m(MEMADDR d));
 DECLARE(pop_l(W4 d));
 DECLARE(push_l_i(IMM i));
 DECLARE(push_l(R4 s));
@@ -384,7 +436,7 @@ DECLARE(mov_b_rrm_indexed(W1 d, R4 baser, R4 index));
 DECLARE(mov_l_mrr_indexed(R4 baser, R4 index, R4 s));
 DECLARE(mov_w_mrr_indexed(R4 baser, R4 index, R2 s));
 DECLARE(mov_b_mrr_indexed(R4 baser, R4 index, R1 s));
-DECLARE(mov_l_rm_indexed(W4 d, IMM base, R4 index));
+DECLARE(mov_l_rm_indexed(W4 d, MEMADDR base, R4 index));
 DECLARE(mov_l_rR(W4 d, R4 s, IMM offset));
 DECLARE(mov_w_rR(W2 d, R4 s, IMM offset));
 DECLARE(mov_b_rR(W1 d, R4 s, IMM offset));
@@ -405,17 +457,17 @@ DECLARE(mov_b_bRr(R4 d, R1 s, IMM offset));
 DECLARE(gen_bswap_32(RW4 r));
 DECLARE(gen_bswap_16(RW2 r));
 DECLARE(mov_l_rr(W4 d, R4 s));
-DECLARE(mov_l_mr(IMM d, R4 s));
-DECLARE(mov_w_mr(IMM d, R2 s));
-DECLARE(mov_w_rm(W2 d, IMM s));
-DECLARE(mov_b_mr(IMM d, R1 s));
-DECLARE(mov_b_rm(W1 d, IMM s));
+DECLARE(mov_l_mr(MEMADDR d, R4 s));
+DECLARE(mov_w_mr(MEMADDR d, R2 s));
+DECLARE(mov_w_rm(W2 d, MEMADDR s));
+DECLARE(mov_b_mr(MEMADDR d, R1 s));
+DECLARE(mov_b_rm(W1 d, MEMADDR s));
 DECLARE(mov_l_ri(W4 d, IMM s));
 DECLARE(mov_w_ri(W2 d, IMM s));
 DECLARE(mov_b_ri(W1 d, IMM s));
-DECLARE(add_l_mi(IMM d, IMM s) );
-DECLARE(add_w_mi(IMM d, IMM s) );
-DECLARE(add_b_mi(IMM d, IMM s) );
+DECLARE(add_l_mi(MEMADDR d, IMM s) );
+DECLARE(add_w_mi(MEMADDR d, IMM s) );
+DECLARE(add_b_mi(MEMADDR d, IMM s) );
 DECLARE(test_l_ri(R4 d, IMM i));
 DECLARE(test_l_rr(R4 d, R4 s));
 DECLARE(test_w_rr(R2 d, R2 s));
@@ -587,7 +639,7 @@ typedef struct blockinfo_t {
     struct blockinfo_t* next;
     struct blockinfo_t** prev_p;
 
-    uae_u32 min_pcp;
+    uintptr min_pcp;
     uae_u8 optlevel;
     uae_u8 needed_flags;
     uae_u8 status;

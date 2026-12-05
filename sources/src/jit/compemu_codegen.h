@@ -271,6 +271,11 @@ extern int touchcnt;
 
 
 #define IMM uae_s32
+#ifdef CPU_64_BIT
+#define MEMADDR uintptr
+#else
+#define MEMADDR uae_s32
+#endif
 #define R1  uae_u32
 #define R2  uae_u32
 #define R4  uae_u32
@@ -280,9 +285,15 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
+#ifdef CPU_64_BIT
+#define MEMR uintptr
+#define MEMW uintptr
+#define MEMRW uintptr
+#else
 #define MEMR uae_u32
 #define MEMW uae_u32
 #define MEMRW uae_u32
+#endif
 
 #define FW   uae_u32
 #define FR   uae_u32
@@ -305,12 +316,12 @@ DECLARE_MIDFUNC(bts_l_ri(RW4 r, IMM i));
 DECLARE_MIDFUNC(bts_l_rr(RW4 r, R4 b));
 DECLARE_MIDFUNC(btr_l_ri(RW4 r, IMM i));
 DECLARE_MIDFUNC(btr_l_rr(RW4 r, R4 b));
-DECLARE_MIDFUNC(mov_l_rm(W4 d, IMM s));
+DECLARE_MIDFUNC(mov_l_rm(W4 d, MEMADDR s));
 DECLARE_MIDFUNC(call_r(R4 r));
-DECLARE_MIDFUNC(sub_l_mi(IMM d, IMM s));
-DECLARE_MIDFUNC(mov_l_mi(IMM d, IMM s));
-DECLARE_MIDFUNC(mov_w_mi(IMM d, IMM s));
-DECLARE_MIDFUNC(mov_b_mi(IMM d, IMM s));
+DECLARE_MIDFUNC(sub_l_mi(MEMADDR d, IMM s));
+DECLARE_MIDFUNC(mov_l_mi(MEMADDR d, IMM s));
+DECLARE_MIDFUNC(mov_w_mi(MEMADDR d, IMM s));
+DECLARE_MIDFUNC(mov_b_mi(MEMADDR d, IMM s));
 DECLARE_MIDFUNC(rol_b_ri(RW1 r, IMM i));
 DECLARE_MIDFUNC(rol_w_ri(RW2 r, IMM i));
 DECLARE_MIDFUNC(rol_l_ri(RW4 r, IMM i));
@@ -342,14 +353,14 @@ DECLARE_MIDFUNC(shra_l_ri(RW4 r, IMM i));
 DECLARE_MIDFUNC(shra_w_ri(RW2 r, IMM i));
 DECLARE_MIDFUNC(shra_b_ri(RW1 r, IMM i));
 DECLARE_MIDFUNC(setcc(W1 d, IMM cc));
-DECLARE_MIDFUNC(setcc_m(IMM d, IMM cc));
+DECLARE_MIDFUNC(setcc_m(MEMADDR d, IMM cc));
 DECLARE_MIDFUNC(cmov_b_rr(RW1 d, R1 s, IMM cc));
 DECLARE_MIDFUNC(cmov_w_rr(RW2 d, R2 s, IMM cc));
 DECLARE_MIDFUNC(cmov_l_rr(RW4 d, R4 s, IMM cc));
-DECLARE_MIDFUNC(cmov_l_rm(RW4 d, IMM s, IMM cc));
+DECLARE_MIDFUNC(cmov_l_rm(RW4 d, MEMADDR s, IMM cc));
 DECLARE_MIDFUNC(bsf_l_rr(W4 d, R4 s));
-DECLARE_MIDFUNC(pop_m(IMM d));
-DECLARE_MIDFUNC(push_m(IMM d));
+DECLARE_MIDFUNC(pop_m(MEMADDR d));
+DECLARE_MIDFUNC(push_m(MEMADDR d));
 DECLARE_MIDFUNC(pop_l(W4 d));
 DECLARE_MIDFUNC(push_l_i(IMM i));
 DECLARE_MIDFUNC(push_l(R4 s));
@@ -377,7 +388,11 @@ DECLARE_MIDFUNC(mov_b_bmrr_indexed(IMM base, R4 baser, R4 index, IMM factor, R1 
 DECLARE_MIDFUNC(mov_l_brrm_indexed(W4 d, IMM base, R4 baser, R4 index, IMM factor));
 DECLARE_MIDFUNC(mov_w_brrm_indexed(W2 d, IMM base, R4 baser, R4 index, IMM factor));
 DECLARE_MIDFUNC(mov_b_brrm_indexed(W1 d, IMM base, R4 baser, R4 index, IMM factor));
+#ifdef CPU_arm64
+DECLARE_MIDFUNC(mov_l_rm_indexed(W4 d, MEMADDR base, R4 index, IMM factor));
+#else
 DECLARE_MIDFUNC(mov_l_rm_indexed(W4 d, IMM base, R4 index, IMM factor));
+#endif
 DECLARE_MIDFUNC(mov_l_rR(W4 d, R4 s, IMM offset));
 DECLARE_MIDFUNC(mov_w_rR(W2 d, R4 s, IMM offset));
 DECLARE_MIDFUNC(mov_b_rR(W1 d, R4 s, IMM offset));
@@ -399,17 +414,17 @@ DECLARE_MIDFUNC(mov_b_bRr(R4 d, R1 s, IMM offset));
 DECLARE_MIDFUNC(bswap_32(RW4 r));
 DECLARE_MIDFUNC(bswap_16(RW2 r));
 DECLARE_MIDFUNC(mov_l_rr(W4 d, R4 s));
-DECLARE_MIDFUNC(mov_l_mr(IMM d, R4 s));
-DECLARE_MIDFUNC(mov_w_mr(IMM d, R2 s));
-DECLARE_MIDFUNC(mov_w_rm(W2 d, IMM s));
-DECLARE_MIDFUNC(mov_b_mr(IMM d, R1 s));
-DECLARE_MIDFUNC(mov_b_rm(W1 d, IMM s));
+DECLARE_MIDFUNC(mov_l_mr(MEMADDR d, R4 s));
+DECLARE_MIDFUNC(mov_w_mr(MEMADDR d, R2 s));
+DECLARE_MIDFUNC(mov_w_rm(W2 d, MEMADDR s));
+DECLARE_MIDFUNC(mov_b_mr(MEMADDR d, R1 s));
+DECLARE_MIDFUNC(mov_b_rm(W1 d, MEMADDR s));
 DECLARE_MIDFUNC(mov_l_ri(W4 d, IMM s));
 DECLARE_MIDFUNC(mov_w_ri(W2 d, IMM s));
 DECLARE_MIDFUNC(mov_b_ri(W1 d, IMM s));
-DECLARE_MIDFUNC(add_l_mi(IMM d, IMM s) );
-DECLARE_MIDFUNC(add_w_mi(IMM d, IMM s) );
-DECLARE_MIDFUNC(add_b_mi(IMM d, IMM s) );
+DECLARE_MIDFUNC(add_l_mi(MEMADDR d, IMM s) );
+DECLARE_MIDFUNC(add_w_mi(MEMADDR d, IMM s) );
+DECLARE_MIDFUNC(add_b_mi(MEMADDR d, IMM s) );
 DECLARE_MIDFUNC(test_l_ri(R4 d, IMM i));
 DECLARE_MIDFUNC(test_l_rr(R4 d, R4 s));
 DECLARE_MIDFUNC(test_w_rr(R2 d, R2 s));
@@ -418,7 +433,7 @@ DECLARE_MIDFUNC(and_l_ri(RW4 d, IMM i));
 DECLARE_MIDFUNC(and_l(RW4 d, R4 s));
 DECLARE_MIDFUNC(and_w(RW2 d, R2 s));
 DECLARE_MIDFUNC(and_b(RW1 d, R1 s));
-DECLARE_MIDFUNC(or_l_rm(RW4 d, IMM s));
+DECLARE_MIDFUNC(or_l_rm(RW4 d, MEMADDR s));
 DECLARE_MIDFUNC(or_l_ri(RW4 d, IMM i));
 DECLARE_MIDFUNC(or_l(RW4 d, R4 s));
 DECLARE_MIDFUNC(or_w(RW2 d, R2 s));
@@ -522,9 +537,17 @@ extern uae_u32 get_const(int r);
 extern int  is_const(int r);
 extern void register_branch(uae_u32 not_taken, uae_u32 taken, uae_u8 cond);
 
-#define comp_get_ibyte(o) do_get_mem_byte((uae_u8 *)(comp_pc_p + (o) + 1))
-#define comp_get_iword(o) do_get_mem_word((uae_u16 *)(comp_pc_p + (o)))
-#define comp_get_ilong(o) do_get_mem_long((uae_u32 *)(comp_pc_p + (o)))
+/* Immediates/displacements read here are baked into the generated code, so
+ * they are remembered (see compile_block) and re-checked against memory each
+ * time the block is entered: this lets the JIT cope with self-modifying code
+ * that patches operands in RAM without flushing the CPU cache. */
+extern void jit_note_code_bytes(const void *p, int size);
+static inline uae_u8 jit_comp_get_ibyte(uae_u8 *p) { jit_note_code_bytes(p - 1, 2); return do_get_mem_byte(p); }
+static inline uae_u16 jit_comp_get_iword(uae_u16 *p) { jit_note_code_bytes(p, 2); return do_get_mem_word(p); }
+static inline uae_u32 jit_comp_get_ilong(uae_u32 *p) { jit_note_code_bytes(p, 4); return do_get_mem_long(p); }
+#define comp_get_ibyte(o) jit_comp_get_ibyte((uae_u8 *)(comp_pc_p + (o) + 1))
+#define comp_get_iword(o) jit_comp_get_iword((uae_u16 *)(comp_pc_p + (o)))
+#define comp_get_ilong(o) jit_comp_get_ilong((uae_u32 *)(comp_pc_p + (o)))
 
 struct blockinfo_t;
 

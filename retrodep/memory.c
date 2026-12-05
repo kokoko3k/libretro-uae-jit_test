@@ -156,6 +156,21 @@ static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, 
 	void *memory = NULL;
 
 	if ((flAllocationType == MEM_COMMIT && lpAddress == NULL) || flAllocationType & MEM_RESERVE) {
+#if defined(JIT) && defined(__x86_64__)
+		/* JIT code reaches this area with a 32 bit displacement: it must start below 2GB */
+		if (dwSize >= 16 * 1024 * 1024) {
+			uintptr_t hint;
+			for (hint = 0x01000000; hint < 0x40000000; hint += 0x01000000) {
+				void *low = mmap((void*)hint, dwSize, PROT_READ | PROT_WRITE,
+					MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+				if (low == (void*)hint)
+					return low;
+				if (low != MAP_FAILED)
+					munmap(low, dwSize);
+			}
+			write_log ("VirtualAlloc: no room below 2GB for %d MB, JIT direct memory will not work\n", dwSize / 0x100000);
+		}
+#endif
 		memory = malloc(dwSize);
 		if (memory == NULL)
 			write_log ("VirtualAlloc failed errno %d\n", errno);

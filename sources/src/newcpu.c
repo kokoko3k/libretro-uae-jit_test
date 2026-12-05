@@ -54,7 +54,7 @@ STATIC_INLINE void build_comp (void) {}
 STATIC_INLINE bool check_prefs_changed_comp (void) { return false; }
 #endif
 /* For faster JIT cycles handling */
-signed long pissoff = 0;
+signed PISSOFF_T pissoff = 0;
 
 /* Opcode of faulting instruction */
 static uae_u16 last_op_for_exception_3;
@@ -4324,9 +4324,9 @@ void execute_normal (void)
 		}
 
 		special_mem = DISTRUST_CONSISTENT_MEM;
-		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
+		pc_hist[blocklen].location = (uae_u16*)r->pc_p; jit_snap_begin(&pc_hist[blocklen]);
 
-		cpu_cycles = (*cpufunctbl[opcode])(opcode);
+		cpu_cycles = (*cpufunctbl[opcode])(opcode); jit_snap_end(&pc_hist[blocklen], r->pc_p);
 		cpu_cycles = adjust_cycles (cpu_cycles);
 		do_cycles (cpu_cycles);
 		total_cycles += cpu_cycles;

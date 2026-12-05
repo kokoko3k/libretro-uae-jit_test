@@ -16,6 +16,13 @@
 #include "comptbl.h"
 #include "compemu.h"
 #include "uae_endian.h"
+#include <signal.h>
+#ifndef jit_log
+#define jit_log(...) ((void)0)
+#endif
+extern uae_u8 *natmem_offset;
+static uae_u8 *veccode;
+static void vec(int sig, siginfo_t* info, void* _ct);
 #include "misc.h"
 
 //#define NATMEM_OFFSETX (uae_u32)NATMEM_OFFSET
@@ -34,11 +41,11 @@ uae_u8* comp_pc_p;
 
 uae_u8* start_pc_p;
 uae_u32 start_pc;
-uae_u32 current_block_pc_p;
-uae_u32 current_block_start_target;
+uintptr current_block_pc_p;
+uintptr current_block_start_target;
 uae_u32 needed_flags;
-static uae_u32 next_pc_p;
-static uae_u32 taken_pc_p;
+static uintptr next_pc_p;
+static uintptr taken_pc_p;
 static int     branch_cc;
 int segvcount=0;
 int soft_flush_count=0;
@@ -81,7 +88,13 @@ static int letit=0;
 static blockinfo* hold_bi[MAX_HOLD_BI];
 static blockinfo* active;
 static blockinfo* dormant;
+#ifdef CPU_64_BIT
+/* addressed from generated code with a 32-bit absolute displacement: must live below 2GB */
+cacheline *cache_tags;
+#include <sys/mman.h>
+#else
 cacheline cache_tags[TAGSIZE];
+#endif
 
 op_properties prop[65536];
 
@@ -574,6 +587,18 @@ STATIC_INLINE void emit_long(uae_u32 x)
 	target+=4;
 }
 
+STATIC_INLINE void emit_block(const uae_u8 *block, uae_u32 blocklen)
+{
+	memcpy(target, block, blocklen);
+	target += blocklen;
+}
+
+STATIC_INLINE void emit_quad(uae_u64 x)
+{
+	*((uae_u64*)target)=x;
+	target+=8;
+}
+
 STATIC_INLINE uae_u32 reverse32(uae_u32 oldv)
 {
 	return ((oldv>>24)&0xff) | ((oldv>>8)&0xff00) |
@@ -603,7 +628,30 @@ STATIC_INLINE uae_u8* get_target(void)
  * Getting the information about the target CPU                     *
  ********************************************************************/
 
-#include "compemu_raw_x86.c"
+#include "codegen_x86.c"
+
+/* helpers present in the old emitter, missing from the newer one */
+static inline void raw_nop(void) { emit_byte(0x90); }
+static inline void raw_cmov_b_rr(int d, int s, int cc)
+{
+	int uncc = (cc ^ 1);
+	emit_byte(0x70 + uncc);
+	emit_byte(3);
+	emit_byte(0x88);
+	emit_byte(0xc0 + 8 * s + d);
+}
+static inline void raw_cmov_w_rr(int d, int s, int cc)
+{
+	emit_byte(0x66);
+	emit_byte(0x0f);
+	emit_byte(0x40 + cc);
+	emit_byte(0xc0 + 8 * d + s);
+}
+/* FPU constants: not ported to 64 bit yet */
+static inline void raw_fmovl_ri(int r, int i) { jit_abort(_T("raw_fmovl_ri not ported")); }
+static inline void raw_fmovs_ri(int r, int i) { jit_abort(_T("raw_fmovs_ri not ported")); }
+static inline void raw_fmov_ri(int r, int i1, int i2) { jit_abort(_T("raw_fmov_ri not ported")); }
+static inline void raw_fmov_ext_ri(int r, int i1, int i2, int i3) { jit_abort(_T("raw_fmov_ext_ri not ported")); }
 
 /********************************************************************
  * Flags status handling. EMIT TIME!                                *
@@ -944,7 +992,7 @@ static  int alloc_reg_hinted(int r, int size, int willclobber, int hint)
 			raw_zero_extend_16_rr(rr,rr);
 			raw_zero_extend_16_rr(bestreg,bestreg);
 			raw_bswap_32(bestreg);
-			raw_lea_l_rr_indexed(rr,rr,bestreg);
+			raw_lea_l_rr_indexed(rr,rr,bestreg,1);
 			live.state[r].validsize=4;
 			live.nat[rr].touched=touchcnt++;
 			return rr;
@@ -966,9 +1014,9 @@ static  int alloc_reg_hinted(int r, int size, int willclobber, int hint)
 			}
 			else {
 				if (r==FLAGTMP)
-					raw_load_flagreg(bestreg,r);
+					raw_load_flagreg(bestreg);
 				else if (r==FLAGX)
-					raw_load_flagx(bestreg,r);
+					raw_load_flagx(bestreg);
 				else {
 					raw_mov_l_rm(bestreg,PTR_TO_UINT32(live.state[r].mem));
 				}
@@ -1894,14 +1942,14 @@ MENDFUNC(2,bts_l_ri,(RW4 r, IMM i))
 }
 MENDFUNC(2,bts_l_rr,(RW4 r, R4 b))
 
-	MIDFUNC(2,mov_l_rm,(W4 d, IMM s))
+	MIDFUNC(2,mov_l_rm,(W4 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,4);
 	raw_mov_l_rm(d,s);
 	unlock(d);
 }
-MENDFUNC(2,mov_l_rm,(W4 d, IMM s))
+MENDFUNC(2,mov_l_rm,(W4 d, MEMADDR s))
 
 
 	MIDFUNC(1,call_r,(R4 r)) /* Clobbering is implicit */
@@ -1912,33 +1960,33 @@ MENDFUNC(2,mov_l_rm,(W4 d, IMM s))
 }
 MENDFUNC(1,call_r,(R4 r)) /* Clobbering is implicit */
 
-	MIDFUNC(2,sub_l_mi,(IMM d, IMM s))
+	MIDFUNC(2,sub_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_SUB;
 	raw_sub_l_mi(d,s) ;
 }
-MENDFUNC(2,sub_l_mi,(IMM d, IMM s))
+MENDFUNC(2,sub_l_mi,(MEMADDR d, IMM s))
 
-	MIDFUNC(2,mov_l_mi,(IMM d, IMM s))
+	MIDFUNC(2,mov_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_l_mi(d,s) ;
 }
-MENDFUNC(2,mov_l_mi,(IMM d, IMM s))
+MENDFUNC(2,mov_l_mi,(MEMADDR d, IMM s))
 
-	MIDFUNC(2,mov_w_mi,(IMM d, IMM s))
+	MIDFUNC(2,mov_w_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_w_mi(d,s) ;
 }
-MENDFUNC(2,mov_w_mi,(IMM d, IMM s))
+MENDFUNC(2,mov_w_mi,(MEMADDR d, IMM s))
 
-	MIDFUNC(2,mov_b_mi,(IMM d, IMM s))
+	MIDFUNC(2,mov_b_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_MOV;
 	raw_mov_b_mi(d,s) ;
 }
-MENDFUNC(2,mov_b_mi,(IMM d, IMM s))
+MENDFUNC(2,mov_b_mi,(MEMADDR d, IMM s))
 
 	MIDFUNC(2,rol_b_ri,(RW1 r, IMM i))
 {
@@ -2398,12 +2446,12 @@ MENDFUNC(2,shra_b_rr,(RW1 d, R1 r))
 }
 MENDFUNC(2,setcc,(W1 d, IMM cc))
 
-	MIDFUNC(2,setcc_m,(IMM d, IMM cc))
+	MIDFUNC(2,setcc_m,(MEMADDR d, IMM cc))
 {
 	CLOBBER_SETCC;
 	raw_setcc_m(d,cc);
 }
-MENDFUNC(2,setcc_m,(IMM d, IMM cc))
+MENDFUNC(2,setcc_m,(MEMADDR d, IMM cc))
 
 	MIDFUNC(3,cmov_b_rr,(RW1 d, R1 s, IMM cc))
 {
@@ -2457,12 +2505,11 @@ MENDFUNC(3,cmov_l_rr,(RW4 d, R4 s, IMM cc))
 			jit_abort (_T("JIT: setzflg() wanted flags in native flags, they are %d\n"),
 				live.flags_in_flags);
 		}
-		r=readreg(r,4);
+		/* the emitter keeps the flags in the register it is given */
+		r=rmw_specific(r,4,4,FLAG_NREG3);
 		{
-			int f=writereg(S11,4);
-			int t=writereg(S12,4);
-			raw_flags_set_zero(f,r,t);
-			unlock(f);
+			int t=writereg(S11,4);
+			raw_flags_set_zero(r,t);
 			unlock(r);
 			unlock(t);
 		}
@@ -2470,14 +2517,14 @@ MENDFUNC(3,cmov_l_rr,(RW4 d, R4 s, IMM cc))
 }
 MENDFUNC(1,setzflg_l,(RW4 r))
 
-	MIDFUNC(3,cmov_l_rm,(RW4 d, IMM s, IMM cc))
+	MIDFUNC(3,cmov_l_rm,(RW4 d, MEMADDR s, IMM cc))
 {
 	CLOBBER_CMOV;
 	d=rmw(d,4,4);
 	raw_cmov_l_rm(d,s,cc);
 	unlock(d);
 }
-MENDFUNC(3,cmov_l_rm,(RW4 d, IMM s, IMM cc))
+MENDFUNC(3,cmov_l_rm,(RW4 d, MEMADDR s, IMM cc))
 
 	MIDFUNC(2,bsf_l_rr,(W4 d, R4 s))
 {
@@ -2689,7 +2736,7 @@ MENDFUNC(2,mov_w_rr,(W2 d, R2 s))
 	index=readreg(index,4);
 	d=writereg(d,4);
 
-	raw_mov_l_rrm_indexed(d,baser,index);
+	raw_mov_l_rrm_indexed(d,baser,index,1);
 	unlock(d);
 	unlock(baser);
 	unlock(index);
@@ -2703,7 +2750,7 @@ MENDFUNC(3,mov_l_rrm_indexed,(W4 d,R4 baser, R4 index))
 	index=readreg(index,4);
 	d=writereg(d,2);
 
-	raw_mov_w_rrm_indexed(d,baser,index);
+	raw_mov_w_rrm_indexed(d,baser,index,1);
 	unlock(d);
 	unlock(baser);
 	unlock(index);
@@ -2717,7 +2764,7 @@ MENDFUNC(3,mov_w_rrm_indexed,(W2 d, R4 baser, R4 index))
 	index=readreg(index,4);
 	d=writereg(d,1);
 
-	raw_mov_b_rrm_indexed(d,baser,index);
+	raw_mov_b_rrm_indexed(d,baser,index,1);
 
 	unlock(d);
 	unlock(baser);
@@ -2735,7 +2782,7 @@ MENDFUNC(3,mov_b_rrm_indexed,(W1 d, R4 baser, R4 index))
 	Dif (baser==s || index==s)
 		jit_abort (_T("mov_l_mrr_indexed"));
 
-	raw_mov_l_mrr_indexed(baser,index,s);
+	raw_mov_l_mrr_indexed(baser,index,s,1);
 	unlock(s);
 	unlock(baser);
 	unlock(index);
@@ -2749,7 +2796,7 @@ MENDFUNC(3,mov_l_mrr_indexed,(R4 baser, R4 index, R4 s))
 	index=readreg(index,4);
 	s=readreg(s,2);
 
-	raw_mov_w_mrr_indexed(baser,index,s);
+	raw_mov_w_mrr_indexed(baser,index,s,1);
 	unlock(s);
 	unlock(baser);
 	unlock(index);
@@ -2763,7 +2810,7 @@ MENDFUNC(3,mov_w_mrr_indexed,(R4 baser, R4 index, R2 s))
 	baser=readreg(baser,4);
 	index=readreg(index,4);
 
-	raw_mov_b_mrr_indexed(baser,index,s);
+	raw_mov_b_mrr_indexed(baser,index,s,1);
 	unlock(s);
 	unlock(baser);
 	unlock(index);
@@ -2771,25 +2818,25 @@ MENDFUNC(3,mov_w_mrr_indexed,(R4 baser, R4 index, R2 s))
 MENDFUNC(3,mov_b_mrr_indexed,(R4 baser, R4 index, R1 s))
 
 	/* Read a long from base+4*index */
-	MIDFUNC(3,mov_l_rm_indexed,(W4 d, IMM base, R4 index))
+	MIDFUNC(3,mov_l_rm_indexed,(W4 d, MEMADDR base, R4 index))
 {
 	int indexreg=index;
 
 	if (isconst(index)) {
-		COMPCALL(mov_l_rm)(d,base+4*live.state[index].val);
+		COMPCALL(mov_l_rm)(d,base+SIZEOF_VOID_P*live.state[index].val);
 		return;
 	}
 
 	CLOBBER_MOV;
 	index=readreg_offset(index,4);
-	base+=get_offset(indexreg)*4;
+	base+=get_offset(indexreg)*SIZEOF_VOID_P;
 	d=writereg(d,4);
 
-	raw_mov_l_rm_indexed(d,base,index);
+	raw_mov_l_rm_indexed(d,base,index,SIZEOF_VOID_P);
 	unlock(index);
 	unlock(d);
 }
-MENDFUNC(3,mov_l_rm_indexed,(W4 d, IMM base, R4 index))
+MENDFUNC(3,mov_l_rm_indexed,(W4 d, MEMADDR base, R4 index))
 
 	/* read the long at the address contained in s+offset and store in d */
 	MIDFUNC(3,mov_l_rR,(W4 d, R4 s, IMM offset))
@@ -3039,7 +3086,7 @@ MENDFUNC(3,lea_l_brr,(W4 d, R4 s, IMM offset))
 	index=readreg(index,4);
 	d=writereg(d,4);
 
-	raw_lea_l_brr_indexed(d,s,index,factor,offset);
+	raw_lea_l_brr_indexed(d,s,index,1<<(factor),offset);
 	unlock(d);
 	unlock(index);
 	unlock(s);
@@ -3181,7 +3228,7 @@ MENDFUNC(1,gen_bswap_16,(RW2 r))
 }
 MENDFUNC(2,mov_l_rr,(W4 d, R4 s))
 
-	MIDFUNC(2,mov_l_mr,(IMM d, R4 s))
+	MIDFUNC(2,mov_l_mr,(MEMADDR d, R4 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_l_mi)(d,live.state[s].val);
@@ -3193,10 +3240,10 @@ MENDFUNC(2,mov_l_rr,(W4 d, R4 s))
 	raw_mov_l_mr(d,s);
 	unlock(s);
 }
-MENDFUNC(2,mov_l_mr,(IMM d, R4 s))
+MENDFUNC(2,mov_l_mr,(MEMADDR d, R4 s))
 
 
-	MIDFUNC(2,mov_w_mr,(IMM d, R2 s))
+	MIDFUNC(2,mov_w_mr,(MEMADDR d, R2 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_w_mi)(d,(uae_u16)live.state[s].val);
@@ -3208,9 +3255,9 @@ MENDFUNC(2,mov_l_mr,(IMM d, R4 s))
 	raw_mov_w_mr(d,s);
 	unlock(s);
 }
-MENDFUNC(2,mov_w_mr,(IMM d, R2 s))
+MENDFUNC(2,mov_w_mr,(MEMADDR d, R2 s))
 
-	MIDFUNC(2,mov_w_rm,(W2 d, IMM s))
+	MIDFUNC(2,mov_w_rm,(W2 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,2);
@@ -3218,9 +3265,9 @@ MENDFUNC(2,mov_w_mr,(IMM d, R2 s))
 	raw_mov_w_rm(d,s);
 	unlock(d);
 }
-MENDFUNC(2,mov_w_rm,(W2 d, IMM s))
+MENDFUNC(2,mov_w_rm,(W2 d, MEMADDR s))
 
-	MIDFUNC(2,mov_b_mr,(IMM d, R1 s))
+	MIDFUNC(2,mov_b_mr,(MEMADDR d, R1 s))
 {
 	if (isconst(s)) {
 		COMPCALL(mov_b_mi)(d,(uae_u8)live.state[s].val);
@@ -3233,9 +3280,9 @@ MENDFUNC(2,mov_w_rm,(W2 d, IMM s))
 	raw_mov_b_mr(d,s);
 	unlock(s);
 }
-MENDFUNC(2,mov_b_mr,(IMM d, R1 s))
+MENDFUNC(2,mov_b_mr,(MEMADDR d, R1 s))
 
-	MIDFUNC(2,mov_b_rm,(W1 d, IMM s))
+	MIDFUNC(2,mov_b_rm,(W1 d, MEMADDR s))
 {
 	CLOBBER_MOV;
 	d=writereg(d,1);
@@ -3243,7 +3290,7 @@ MENDFUNC(2,mov_b_mr,(IMM d, R1 s))
 	raw_mov_b_rm(d,s);
 	unlock(d);
 }
-MENDFUNC(2,mov_b_rm,(W1 d, IMM s))
+MENDFUNC(2,mov_b_rm,(W1 d, MEMADDR s))
 
 	MIDFUNC(2,mov_l_ri,(W4 d, IMM s))
 {
@@ -3273,26 +3320,26 @@ MENDFUNC(2,mov_w_ri,(W2 d, IMM s))
 MENDFUNC(2,mov_b_ri,(W1 d, IMM s))
 
 
-	MIDFUNC(2,add_l_mi,(IMM d, IMM s))
+	MIDFUNC(2,add_l_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_l_mi(d,s) ;
 }
-MENDFUNC(2,add_l_mi,(IMM d, IMM s))
+MENDFUNC(2,add_l_mi,(MEMADDR d, IMM s))
 
-	MIDFUNC(2,add_w_mi,(IMM d, IMM s))
+	MIDFUNC(2,add_w_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_w_mi(d,s) ;
 }
-MENDFUNC(2,add_w_mi,(IMM d, IMM s))
+MENDFUNC(2,add_w_mi,(MEMADDR d, IMM s))
 
-	MIDFUNC(2,add_b_mi,(IMM d, IMM s))
+	MIDFUNC(2,add_b_mi,(MEMADDR d, IMM s))
 {
 	CLOBBER_ADD;
 	raw_add_b_mi(d,s) ;
 }
-MENDFUNC(2,add_b_mi,(IMM d, IMM s))
+MENDFUNC(2,add_b_mi,(MEMADDR d, IMM s))
 
 
 	MIDFUNC(2,test_l_ri,(R4 d, IMM i))
@@ -5029,8 +5076,36 @@ static void writemem_real(int address, int source, int offset, int size, int tmp
 	}
 }
 
+#if defined(CPU_x86_64)
+/* The bank and function pointers are 64-bit host pointers: they must not live
+ * in a (32-bit) virtual register, where they would be truncated when spilled.
+ * Look them up in the call register right before the call instead. */
+static void call_bank_function(int offset)
+{
+	raw_mov_l_rr(REG_RESULT,REG_PAR1);
+	raw_shrl_l_ri(REG_RESULT,16);   /* The index into the mem bank table */
+	raw_mov_q_rm_indexed(REG_RESULT,JITMEM(mem_banks),REG_RESULT,SIZEOF_VOID_P);
+	raw_mov_q_rR(REG_RESULT,REG_RESULT,offset);
+	raw_dec_sp(STACK_SHADOW_SPACE);
+	raw_call_r(REG_RESULT);
+	raw_inc_sp(STACK_SHADOW_SPACE);
+}
+#endif
+
 STATIC_INLINE void writemem(int address, int source, int offset, int size, int tmp)
 {
+#if defined(CPU_x86_64)
+	clobber_flags();
+	remove_all_offsets();
+	address=readreg_specific(address,4,REG_PAR1);
+	source=readreg_specific(source,size,REG_PAR2);
+	prepare_for_call_1();
+	unlock(address);
+	unlock(source);
+	prepare_for_call_2();
+	call_bank_function(offset);
+	forget_about(tmp);
+#else
 	int f=tmp;
 
 	mov_l_rr(f,address);
@@ -5041,6 +5116,7 @@ STATIC_INLINE void writemem(int address, int source, int offset, int size, int t
 	/* Now f holds the address of the b/w/lput function */
 	call_r_02(f,address,source,4,size);
 	forget_about(tmp);
+#endif
 }
 
 void writebyte(int address, int source, int tmp)
@@ -5055,7 +5131,7 @@ void writebyte(int address, int source, int tmp)
 	}
 
 	if ((special_mem&S_WRITE) || distrust)
-		writemem_special(address,source,20,1,tmp);
+		writemem_special(address,source,5*SIZEOF_VOID_P,1,tmp);
 	else
 		writemem_real(address,source,20,1,tmp,0);
 }
@@ -5073,7 +5149,7 @@ STATIC_INLINE void writeword_general(int address, int source, int tmp,
 	}
 
 	if ((special_mem&S_WRITE) || distrust)
-		writemem_special(address,source,16,2,tmp);
+		writemem_special(address,source,4*SIZEOF_VOID_P,2,tmp);
 	else
 		writemem_real(address,source,16,2,tmp,clobber);
 }
@@ -5101,7 +5177,7 @@ STATIC_INLINE void writelong_general(int address, int source, int tmp,
 	}
 
 	if ((special_mem&S_WRITE) || distrust)
-		writemem_special(address,source,12,4,tmp);
+		writemem_special(address,source,3*SIZEOF_VOID_P,4,tmp);
 	else
 		writemem_real(address,source,12,4,tmp,clobber);
 }
@@ -5156,6 +5232,34 @@ static void readmem_real(int address, int dest, int offset, int size, int tmp)
 
 STATIC_INLINE void readmem(int address, int dest, int offset, int size, int tmp)
 {
+#if defined(CPU_x86_64)
+	clobber_flags();
+	remove_all_offsets();
+	if (size==4) {
+		if (dest!=address)
+			forget_about(dest);
+	}
+	else {
+		tomem_c(dest);
+	}
+	address=readreg_specific(address,4,REG_PAR1);
+	prepare_for_call_1();
+	unlock(address);
+	prepare_for_call_2();
+	call_bank_function(offset);
+
+	live.nat[REG_RESULT].holds[0]=dest;
+	live.nat[REG_RESULT].nholds=1;
+	live.nat[REG_RESULT].touched=touchcnt++;
+
+	live.state[dest].realreg=REG_RESULT;
+	live.state[dest].realind=0;
+	live.state[dest].val=0;
+	live.state[dest].validsize=size;
+	live.state[dest].dirtysize=size;
+	set_status(dest,DIRTY);
+	forget_about(tmp);
+#else
 	int f=tmp;
 
 	mov_l_rr(f,address);
@@ -5166,6 +5270,7 @@ STATIC_INLINE void readmem(int address, int dest, int offset, int size, int tmp)
 	/* Now f holds the address of the b/w/lget function */
 	call_r_11(dest,f,address,size,4);
 	forget_about(tmp);
+#endif
 }
 
 void readbyte(int address, int dest, int tmp)
@@ -5180,7 +5285,7 @@ void readbyte(int address, int dest, int tmp)
 	}
 
 	if ((special_mem&S_READ) || distrust)
-		readmem_special(address,dest,8,1,tmp);
+		readmem_special(address,dest,2*SIZEOF_VOID_P,1,tmp);
 	else
 		readmem_real(address,dest,8,1,tmp);
 }
@@ -5197,7 +5302,7 @@ void readword(int address, int dest, int tmp)
 	}
 
 	if ((special_mem&S_READ) || distrust)
-		readmem_special(address,dest,4,2,tmp);
+		readmem_special(address,dest,1*SIZEOF_VOID_P,2,tmp);
 	else
 		readmem_real(address,dest,4,2,tmp);
 }
@@ -5224,7 +5329,7 @@ void readlong(int address, int dest, int tmp)
 /* This one might appear a bit odd... */
 STATIC_INLINE void get_n_addr_old(int address, int dest, int tmp)
 {
-	readmem(address,dest,24,4,tmp);
+	readmem(address,dest,6*SIZEOF_VOID_P,4,tmp);
 }
 
 STATIC_INLINE void get_n_addr_real(int address, int dest, int tmp)
@@ -5426,7 +5531,7 @@ static void calc_checksum(blockinfo* bi, uae_u32* c1, uae_u32* c2)
 	uae_u32 k1=0;
 	uae_u32 k2=0;
 	uae_s32 len=bi->len;
-	uae_u32 tmp=bi->min_pcp;
+	uintptr tmp=bi->min_pcp;
 	uae_u32* pos;
 
 	len+=(tmp&3);
@@ -5454,7 +5559,7 @@ static void show_checksum(blockinfo* bi)
 	uae_u32 k1=0;
 	uae_u32 k2=0;
 	uae_s32 len=bi->len;
-	uae_u32 tmp = PTR_TO_UINT32(bi->pc_p);
+	uintptr tmp = PTR_TO_UINT32(bi->pc_p);
 	uae_u32* pos;
 
 	len+=(tmp&3);
@@ -5489,6 +5594,32 @@ int check_for_cache_miss(void)
 	return 0;
 }
 
+
+#define JIT_SMC_MAX 96
+static struct { const uae_u8 *p; int size; } jit_smc_note[JIT_SMC_MAX];
+static int jit_smc_n;
+void jit_note_code_bytes(const void *p, int size)
+{
+	int i;
+	for (i = 0; i < jit_smc_n; i++)
+		if (jit_smc_note[i].p == (const uae_u8 *)p && jit_smc_note[i].size == size)
+			return;
+	if (jit_smc_n < JIT_SMC_MAX && !isinrom(PTR_TO_UINT32(p))) {
+		jit_smc_note[jit_smc_n].p = (const uae_u8 *)p;
+		jit_smc_note[jit_smc_n].size = size;
+		jit_smc_n++;
+	}
+}
+static uae_u8* popall_smc_miss=NULL;
+static void smc_miss(void)
+{
+	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
+	if (bi) {
+		invalidate_block(bi);
+		raise_in_cl_list(bi);
+	}
+	execute_normal();
+}
 
 static void recompile_block(void)
 {
@@ -5576,6 +5707,19 @@ static void check_checksum(void)
 STATIC_INLINE void create_popalls(void)
 {
 	int i,r;
+#ifdef CPU_x86_64
+	/* The generated code is entered from a single point and every exit goes
+	 * through the popall stubs, so the 16 byte stack alignment required by the
+	 * ABI for calls into C code is guaranteed here. */
+	int stack_space = STACK_OFFSET;
+	for (i=0;i<N_REGS;i++) {
+		if (need_to_preserve[i])
+			stack_space += sizeof(void *);
+	}
+	stack_space %= STACK_ALIGN;
+	if (stack_space)
+		stack_space = STACK_ALIGN - stack_space;
+#endif
 
 	current_compile_p=popallspace;
 	set_target(current_compile_p);
@@ -5585,6 +5729,9 @@ STATIC_INLINE void create_popalls(void)
 	This generates the code for it.
 	*/
 	popall_do_nothing=current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5595,6 +5742,9 @@ STATIC_INLINE void create_popalls(void)
 
 	current_compile_p = get_target();
 	popall_execute_normal = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5605,6 +5755,9 @@ STATIC_INLINE void create_popalls(void)
 
 	current_compile_p = get_target();
 	popall_cache_miss = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5614,7 +5767,22 @@ STATIC_INLINE void create_popalls(void)
 	UDISFN(popall_cache_miss, target)
 
 	current_compile_p = get_target();
+	popall_smc_miss = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
+	for (i=0;i<N_REGS;i++) {
+		if (need_to_preserve[i])
+			raw_pop_l_r(i);
+	}
+	raw_jmp(VALUE_TO_PTR(smc_miss));
+	align_target(32);
+
+	current_compile_p = get_target();
 	popall_recompile_block = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5625,6 +5793,9 @@ STATIC_INLINE void create_popalls(void)
 
 	current_compile_p = get_target();
 	popall_exec_nostats = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5635,6 +5806,9 @@ STATIC_INLINE void create_popalls(void)
 
 	current_compile_p = get_target();
 	popall_check_checksum = current_compile_p;
+#ifdef CPU_x86_64
+	raw_inc_sp(stack_space);
+#endif
 	for (i=0;i<N_REGS;i++) {
 		if (need_to_preserve[i])
 			raw_pop_l_r(i);
@@ -5647,6 +5821,7 @@ STATIC_INLINE void create_popalls(void)
 	popall_exec_nostats		= exec_nostats;
 	popall_execute_normal	= execute_normal;
 	popall_cache_miss		= cache_miss;
+	popall_smc_miss			= (uae_u8*)smc_miss;
 	popall_recompile_block	= recompile_block;
 	popall_do_nothing		= do_nothing;
 	popall_check_checksum	= check_checksum;
@@ -5661,15 +5836,14 @@ STATIC_INLINE void create_popalls(void)
 		if (need_to_preserve[i])
 			raw_push_l_r(i);
 	}
+#ifdef CPU_x86_64
+	raw_dec_sp(stack_space);
+#endif
 #endif
 	r=REG_PC_TMP;
 	raw_mov_l_rm(r,PTR_TO_UINT32(&regs.pc_p));
 	raw_and_l_ri(r,TAGMASK);
-#if defined(__x86_64__)
-	raw_jmp_m_indexed(VALUE_TO_PTR(cache_tags),r,1);
-#else
-	raw_jmp_m_indexed(VALUE_TO_PTR(cache_tags),r,4);
-#endif // defined(__x86_64__)
+	raw_jmp_m_indexed(JITPTR cache_tags,r,sizeof(cacheline));
 
 	UDISFN(pushall_call_handler, target)
 
@@ -5731,8 +5905,29 @@ void compemu_reset(void)
 	set_cache_state(0);
 }
 
+/* SIGSEGV handler for direct memory accesses that hit special memory */
+#include "jit_segv_libretro.c"
+
 void build_comp(void)
 {
+#ifdef CPU_64_BIT
+	if (!cache_tags) {
+		/* below 2GB, above the Amiga memory (see retrodep/memory.c) */
+		uintptr hint;
+		for (hint = 0x7e000000; hint > 0x70000000; hint -= 0x01000000) {
+			void *p = mmap((void *)hint, sizeof(cacheline) * TAGSIZE, PROT_READ | PROT_WRITE,
+				MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			if (p == (void *)hint) {
+				cache_tags = (cacheline *)p;
+				break;
+			}
+			if (p != MAP_FAILED)
+				munmap(p, sizeof(cacheline) * TAGSIZE);
+		}
+		if (!cache_tags)
+			jit_abort(_T("JIT: can't allocate cache_tags below 2GB"));
+	}
+#endif
 	int i;
 	int jumpcount=0;
 	unsigned long opcode;
@@ -5963,16 +6158,34 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 
 		/* OK, here we need to 'compile' a block */
 		int i;
+		{
+			int k;
+			for (k = 0; k < blocklen; k++) {
+				if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
+					blockinfo* sb = get_blockinfo_addr(pc_hist[k].location);
+					if (sb) {
+						invalidate_block(sb);
+						raise_in_cl_list(sb);
+					}
+					if (k == 0)
+						return;
+					totcycles = totcycles / blocklen * k;
+					blocklen = k;
+					break;
+				}
+			}
+		}
 		int r;
 		int was_comp=0;
 		uae_u8 liveflags[MAXRUN+1];
-		uae_u32 max_pcp=PTR_TO_UINT32(pc_hist[0].location);
-		uae_u32 min_pcp=max_pcp;
+		uintptr max_pcp=PTR_TO_UINT32(pc_hist[0].location);
+		uintptr min_pcp=max_pcp;
 		uae_u32 cl=cacheline(pc_hist[0].location);
 		void* specflags=(void*)&regs.spcflags;
 		blockinfo* bi=NULL;
 		blockinfo* bi2;
 		int extra_len=0;
+		uae_u8 *smc_jmp, *smc_body;
 
 		compile_count++;
 		if (current_compile_p>=max_compile_start)
@@ -6066,6 +6279,15 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 		set_dhtu(bi,bi->direct_handler);
 		current_block_start_target=PTR_TO_UINT32(get_target());
 
+		jit_smc_n = 0;
+		{
+			int q;
+			for (q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, 2);
+		}
+		smc_jmp = (uae_u8 *)get_target();
+		emit_byte(0xe9); emit_long(0);
+		smc_body = (uae_u8 *)get_target();
+
 		if (bi->count>=0) { /* Need to generate countdown code */
 			raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),PTR_TO_UINT32(pc_hist[0].location));
 			raw_sub_l_mi(VALUE_TO_PTR(&(bi->count)),1);
@@ -6135,7 +6357,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 							was_comp=0;
 						}
 						raw_mov_l_ri(REG_PAR1,PTR_TO_UINT32(opcode));
-						raw_mov_l_ri(REG_PAR2,PTR_TO_UINT32(&regs));
+						raw_mov_q_ri(REG_PAR2,JITPTR &regs);
 #if USE_NORMAL_CALLING_CONVENTION
 						raw_push_l_r(REG_PAR2);
 						raw_push_l_r(REG_PAR1);
@@ -6197,8 +6419,8 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 #endif
 
 			if (next_pc_p) { /* A branch was registered */
-				uae_u32 t1=next_pc_p;
-				uae_u32 t2=taken_pc_p;
+				uintptr t1=next_pc_p;
+				uintptr t2=taken_pc_p;
 				int     cc=branch_cc;
 
 				uae_u32* branchadd;
@@ -6270,9 +6492,9 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 						r2=0;
 
 					raw_and_l_ri(r,TAGMASK);
-					raw_mov_l_ri(r2,PTR_TO_UINT32(popall_do_nothing));
+					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
 					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
-					raw_cmov_l_rm_indexed(r2,PTR_TO_UINT32(cache_tags),r,9);
+					raw_cmov_l_rm_indexed(r2,JITPTR cache_tags,r,sizeof(cacheline),9);
 					raw_jmp_r(r2);
 				}
 				else if (was_comp && isconst(PC_P)) {
@@ -6303,9 +6525,9 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 						r2=0;
 
 					raw_and_l_ri(r,TAGMASK);
-					raw_mov_l_ri(r2,PTR_TO_UINT32(popall_do_nothing));
+					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
 					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
-					raw_cmov_l_rm_indexed(r2,PTR_TO_UINT32(cache_tags),r,9);
+					raw_cmov_l_rm_indexed(r2,JITPTR cache_tags,r,sizeof(cacheline),9);
 					raw_jmp_r(r2);
 				}
 			}
@@ -6329,6 +6551,29 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 			add_to_active(bi);
 		}
 
+		{
+			uae_u8 *chk;
+			if (jit_smc_n == 0) {
+				smc_jmp[0] = 0x0f; smc_jmp[1] = 0x1f; smc_jmp[2] = 0x44; smc_jmp[3] = 0x00; smc_jmp[4] = 0x00;
+			} else {
+				int q;
+				uae_s32 rel;
+				uae_u8 *fail = (uae_u8 *)get_target();
+				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),PTR_TO_UINT32(pc_hist[0].location));
+				raw_jmp(PTR_TO_UINT32(popall_smc_miss));
+				chk = (uae_u8 *)get_target();
+				for (q = 0; q < jit_smc_n; q++) {
+					if (jit_smc_note[q].size == 4)
+						raw_cmp_l_mi(PTR_TO_UINT32(jit_smc_note[q].p), (uae_u32)*(const uae_u32 *)jit_smc_note[q].p);
+					else
+						raw_cmp_w_mi(PTR_TO_UINT32(jit_smc_note[q].p), (uae_u32)*(const uae_u16 *)jit_smc_note[q].p);
+					raw_jnz(PTR_TO_UINT32(fail));
+				}
+				raw_jmp(PTR_TO_UINT32(smc_body));
+				rel = (uae_s32)(chk - (smc_jmp + 5));
+				memcpy(smc_jmp + 1, &rel, 4);
+			}
+		}
 		log_dump();
 		align_target(32);
 		UDISFN(direct_handler_p, target)
