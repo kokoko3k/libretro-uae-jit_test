@@ -1,0 +1,51 @@
+# JIT test report (puae2021-jit): Linux 64/32, Windows 64/32 (wine), AArch64 (qemu)
+
+Harness: `host3.c` is a minimal libretro frontend (declares the joypad on both ports with
+`retro_set_controller_port_device`, otherwise the core ignores input), `runone.sh`/`runalc.sh`
+run one build/game, `sheet*.py` make contact sheets, `guard.py` checks the `__LIBRETRO__` guards.
+Options: A1200, kickstart auto, JIT on/off, `puae_cpu_compatibility = "normal"`,
+`puae_immediate_blits = "false"` (`opts_*.opt`; the original PUAE.opt of the earlier session was lost).
+
+## Method
+10000 frames per build and game, with and without JIT. Fire pressed for 10 frames every 10 emulated
+seconds (starting at frame 600). Screenshot contact sheets were looked at by eye (JIT vs no-JIT),
+not only compared by md5. Games: Alcatraz, AB3D, AB3D2, Lionheart, Breathless.
+
+## Speed (fps, no JIT -> JIT) -- see results_10000frames.txt
+| Game | Linux64 | Linux32 | Win64 (wine) | Win32 (wine) | AArch64 (qemu) |
+|---|---|---|---|---|---|
+| AB3D | 393->622 | 321->494 | 398->618 | 399->591 | 54->59 |
+| AB3D2 | 470->788 | 369->635 | 454->739 | 462->715 | 55->68 |
+| Lionheart | 1661->2489 | 1336->2286 | 1655->2433 | 1839->2556 | 187->216 |
+| Alcatraz | 806->981 | 657->773 | 852->971 | 834->985 | 90->89 |
+| Breathless | 1215->1291 | 1026->1046 | 1208->1302 | 1170->1191 | 158->121 |
+
+Alcatraz with no input at all (results_alcatraz_noinput.txt, shot every 500 frames):
+Linux64 1025->1784, Linux32 780->1195, Win64 1001->1729, Win32 1035->1489, AArch64 119->126.
+
+## Findings
+* x86 (32 and 64 bit, Linux and wine/Windows): JIT is 1.3x-1.7x faster on AB3D/AB3D2/Lionheart/Alcatraz.
+  Sampling AB3D shows most time is in chipset/video code, not in JIT code; with the CPU load raised
+  (`puae_cpu_throttle` +1000%, Linux64) the JIT gains 2.0x (AB3D) and 2.6x (AB3D2). The pre-port
+  commit a1b46dc gives the same numbers (320/507 fps): no x86 regression.
+* AArch64 under qemu-user: JIT is slightly faster (1.04x-1.25x), except Breathless (0.77x). qemu
+  translates the generated code a second time, so these timings are NOT representative of a phone;
+  the real gain must be measured on a device.
+* AArch64 images: JIT and no-JIT show the same scenes for the whole run (AB3D, AB3D2, Lionheart,
+  Alcatraz). Autotest (`PUAE_A64_SELFTEST=1`): 0 differences.
+* Non-JIT builds are unchanged (`.text` of 176 objects identical to 5dbac2bf). No line inside an
+  `#ifdef __LIBRETRO__` block was modified (`guard.py`).
+
+## Open problems (criticalities)
+1. **Alcatraz, x86-64 only (Linux64 and Windows64/wine), JIT on: at about frame 6000 an
+   "Illegal Instruction" requester appears (at $8120A) and the demo stops.** It happens with no input,
+   with `puae_cpu_compatibility` normal/compatible/exact, and also in the pre-port commit a1b46dc, so it
+   is not caused by the AArch64 port. It does NOT happen on x86-32 or AArch64. A fix was reportedly made
+   in an earlier session, but it is not in this repository: still to be applied.
+2. Breathless gains nothing from the JIT on x86 (1.0x-1.07x) and is slower on AArch64 (0.77x);
+   the cause is not yet understood. It stays at its configuration menu (needs keyboard, space/return
+   not enough to start the game in the harness).
+3. Lionheart only reaches its options menu with the fire presses used here; Alcatraz goes black after
+   the credits when fire is pressed (identical with and without JIT).
+4. Not done: NDK build and run on a real Android device, real Windows (only wine), FPU constants,
+   "x86-64 hosts only" wording of the JIT option, `jni/Android.mk` has no JIT support.
