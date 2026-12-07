@@ -15,7 +15,23 @@
  * Updated to a unified interface (C) 2013 Sven Eden
  */
 
+#ifdef CPU_arm64
+#include "flags_arm.h"
+/* host pointers do not fit in a 32 bit uaecptr here */
+#undef VALUE_TO_PTR
+#define VALUE_TO_PTR(val) ((uintptr_t)(val))
+/* The JIT keeps native addresses as their low 32 bits; rebuild the full 64-bit
+ * host pointer (guest memory is one block inside a single 4GB host window) */
+extern uae_u8 *natmem_offset;
+static inline uae_u8 *jit_full_ptr(uae_u32 v)
+{
+	return natmem_offset + (uae_u32)(v - (uae_u32)(uintptr_t)natmem_offset);
+}
+#define JIT_PC_PTR(v) jit_full_ptr(v)
+#else
 #include "flags_x86.h"
+#define JIT_PC_PTR(v) ((uae_u8*)VALUE_TO_PTR(v))
+#endif
 
 /** REMOVEME:
   * We have a unified type for pointer values
@@ -430,6 +446,15 @@ DECLARE(mul_64_32(RW4 d, RW4 s));
 DECLARE(imul_32_32(RW4 d, R4 s));
 DECLARE(mov_b_rr(W1 d, R1 s));
 DECLARE(mov_w_rr(W2 d, R2 s));
+#ifdef CPU_arm64
+DECLARE(mov_l_rrm_indexed(W4 d,RR4 baser, RR4 index, IMM factor));
+DECLARE(mov_w_rrm_indexed(W2 d, RR4 baser, RR4 index, IMM factor));
+DECLARE(mov_b_rrm_indexed(W1 d, RR4 baser, RR4 index, IMM factor));
+DECLARE(mov_l_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR4 s));
+DECLARE(mov_w_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR2 s));
+DECLARE(mov_b_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR1 s));
+DECLARE(mov_l_rm_indexed(W4 d, MEMADDR base, RR4 index, IMM factor));
+#else
 DECLARE(mov_l_rrm_indexed(W4 d, R4 baser, R4 index));
 DECLARE(mov_w_rrm_indexed(W2 d, R4 baser, R4 index));
 DECLARE(mov_b_rrm_indexed(W1 d, R4 baser, R4 index));
@@ -437,6 +462,7 @@ DECLARE(mov_l_mrr_indexed(R4 baser, R4 index, R4 s));
 DECLARE(mov_w_mrr_indexed(R4 baser, R4 index, R2 s));
 DECLARE(mov_b_mrr_indexed(R4 baser, R4 index, R1 s));
 DECLARE(mov_l_rm_indexed(W4 d, MEMADDR base, R4 index));
+#endif
 DECLARE(mov_l_rR(W4 d, R4 s, IMM offset));
 DECLARE(mov_w_rR(W2 d, R4 s, IMM offset));
 DECLARE(mov_b_rR(W1 d, R4 s, IMM offset));

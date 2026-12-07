@@ -254,7 +254,10 @@ static uae_u32 jit_debug_to_uae_u32(uaecptr ptr, const char* macro, const char* 
 #if defined(WANT_JIT) && defined(__GNUC__)
 /* The generated code changes registers, flags and memory: tell the compiler */
 #  undef CALL_CODE_DIRECT
-#  if defined(__x86_64__)
+#  if defined(__aarch64__)
+     /* the entry stub keeps the AAPCS64 call rules: a plain call is enough */
+#    define CALL_CODE_DIRECT(ptr) { ((void (*)(void))(void *)(ptr))(); }
+#  elif defined(__x86_64__)
 #    define CALL_CODE_DIRECT(ptr) { void *jit_call_ = (void*)(ptr); __asm__ __volatile__("call *%0" : "+a" (jit_call_) : : "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "memory", "cc"); }
 #  else
 #    define CALL_CODE_DIRECT(ptr) { void *jit_call_ = (void*)(ptr); __asm__ __volatile__("call *%0" : "+a" (jit_call_) : : "ecx", "edx", "memory", "cc"); }

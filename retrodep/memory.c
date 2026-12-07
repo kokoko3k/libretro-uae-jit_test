@@ -159,6 +159,29 @@ static void *mmap_anon(void *addr, size_t len, int prot, int flags, off_t offset
 	return result;
 }
 
+#if defined(JIT) && defined(__aarch64__)
+static void *jit_alloc_in_4gb(size_t size)
+{
+	void *held[8];
+	void *p = NULL;
+	int n = 0, i;
+	while (n < 8) {
+		p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+		if (p == MAP_FAILED) {
+			p = NULL;
+			break;
+		}
+		if (((uintptr_t)p >> 32) == (((uintptr_t)p + size - 1) >> 32))
+			break;
+		held[n++] = p;
+		p = NULL;
+	}
+	for (i = 0; i < n; i++)
+		munmap(held[i], size);
+	return p;
+}
+#endif
+
 static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, DWORD flProtect) {
 #if MEMORY_DEBUG > 0
 	write_log ("VirtualAlloc Addr: 0x%08X, Size: %zu bytes (%d MB), Type: %x, Protect: %d\n", lpAddress, dwSize, dwSize/0x100000, flAllocationType, flProtect);
@@ -180,6 +203,12 @@ static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, 
 			}
 			write_log ("VirtualAlloc: no room below 2GB for %d MB, JIT direct memory will not work\n", dwSize / 0x100000);
 		}
+#endif
+#if defined(JIT) && defined(__aarch64__)
+		/* the JIT keeps only the low 32 bits of pointers into this area:
+		 * it must not cross a 4GB boundary */
+		if (dwSize >= 16 * 1024 * 1024)
+			return jit_alloc_in_4gb(dwSize);
 #endif
 		memory = malloc(dwSize);
 		if (memory == NULL)

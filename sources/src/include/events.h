@@ -81,7 +81,7 @@ enum {
 };
 
 extern int pissoff_value;
-#if defined(JIT) && defined(__x86_64__)
+#if defined(JIT) && (defined(__x86_64__) || defined(__aarch64__))
 /* the generated block prologue decrements it with a 32 bit instruction */
 #define PISSOFF_T int
 #else

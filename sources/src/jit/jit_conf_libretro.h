@@ -16,4 +16,13 @@
 #define CPU_64_BIT 1
 #endif
 #endif
+/* AArch64: codegen_arm64.c and compemu_midfunc_arm64.c */
+#if defined(__aarch64__)
+#ifndef CPU_arm64
+#define CPU_arm64 1
+#endif
+#ifndef CPU_64_BIT
+#define CPU_64_BIT 1
+#endif
+#endif
 #endif

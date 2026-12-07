@@ -16,6 +16,12 @@
 #include "comptbl.h"
 #include "compemu.h"
 #include "uae_endian.h"
+#ifdef CPU_arm64
+#undef SIZEOF_VOID_P
+#define SIZEOF_VOID_P 8
+#define do_byteswap_16(v) __builtin_bswap16(v)
+#define do_byteswap_32(v) __builtin_bswap32(v)
+#endif
 #include <signal.h>
 #ifndef jit_log
 #define jit_log(...) ((void)0)
@@ -290,9 +296,17 @@ STATIC_INLINE void remove_deps(blockinfo* bi)
 	remove_dep(&(bi->dep[1]));
 }
 
+#ifdef CPU_arm64
+static inline void write_jmp_target(uae_u32 *jmpaddr, cpuop_func *a);
+#endif
+
 STATIC_INLINE void adjust_jmpdep(dependency* d, cpuop_func* a)
 {
+#ifdef CPU_arm64
+	write_jmp_target(d->jmp_off, a);
+#else
 	*(d->jmp_off) = PTR_TO_UINT32(a) - (PTR_TO_UINT32(d->jmp_off) + 4);
+#endif
 }
 
 /********************************************************************
@@ -338,7 +352,11 @@ STATIC_INLINE void invalidate_block(blockinfo* bi)
 	remove_deps(bi);
 }
 
+#ifdef CPU_arm64
+STATIC_INLINE void create_jmpdep(blockinfo* bi, int i, uae_u32* jmpaddr, uintptr target)
+#else
 STATIC_INLINE void create_jmpdep(blockinfo* bi, int i, uae_u32* jmpaddr, uae_u32 target)
+#endif
 {
 	blockinfo* tbi = get_blockinfo_addr((void*)VALUE_TO_PTR(target));
 
@@ -634,6 +652,38 @@ STATIC_INLINE uae_u8* get_target(void)
  * Getting the information about the target CPU                     *
  ********************************************************************/
 
+#ifdef CPU_arm64
+#include "flags_arm.h"
+/* names used by the AArch64 files (from the master branch engine) */
+static void invalidate_block(blockinfo* bi);
+static void raise_in_cl_list(blockinfo* bi);
+#define unlock2(r) unlock(r)
+/* while a64_probe() tries every opcode, a missing piece must not abort the run */
+#include <setjmp.h>
+#include <stdarg.h>
+#include <unistd.h>
+static jmp_buf a64_probe_jb;
+static int a64_probing;
+static char a64_probe_msg[160];
+static void a64_abort(const char *fmt, ...)
+{
+	char b[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(b, sizeof b, fmt, ap);
+	va_end(ap);
+	if (a64_probing) {
+		strncpy(a64_probe_msg, b, sizeof a64_probe_msg - 1);
+		longjmp(a64_probe_jb, 1);
+	}
+	/* the core's stderr is not usable (sysconfig.h): say it with write(2) too */
+	if (write(2, b, strlen(b)) < 0) { }
+	(jit_abort)("%s", b);
+}
+#define jit_abort(...) a64_abort(__VA_ARGS__)
+#include "codegen_arm64.c"
+
+#else
 #include "codegen_x86.c"
 
 /* helpers present in the old emitter, missing from the newer one */
@@ -658,6 +708,8 @@ static inline void raw_fmovl_ri(int r, int i) { jit_abort(_T("raw_fmovl_ri not p
 static inline void raw_fmovs_ri(int r, int i) { jit_abort(_T("raw_fmovs_ri not ported")); }
 static inline void raw_fmov_ri(int r, int i1, int i2) { jit_abort(_T("raw_fmov_ri not ported")); }
 static inline void raw_fmov_ext_ri(int r, int i1, int i2, int i3) { jit_abort(_T("raw_fmov_ext_ri not ported")); }
+
+#endif
 
 /********************************************************************
  * Flags status handling. EMIT TIME!                                *
@@ -1775,6 +1827,22 @@ static void fflags_into_flags_internal(uae_u32 tmp)
  *     - 8th unlock all registers that were locked
  */
 
+#ifdef CPU_arm64
+/* debug helpers of the master engine used by the midfuncs */
+#define jit_log2(...) ((void)0)
+#define log_vwrite(r) ((void)0)
+#include "compemu_midfunc_arm64.c"
+/* FPU constants: no AArch64 FPU code (compfpu is not enabled) */
+void fmovl_ri(FW r, IMMS i) { jit_abort(_T("fmovl_ri: no FPU on AArch64")); }
+void fmovs_ri(FW r, IMM i) { jit_abort(_T("fmovs_ri: no FPU on AArch64")); }
+void fmov_ri(FW r, IMM i1, IMM i2) { jit_abort(_T("fmov_ri: no FPU on AArch64")); }
+void fmov_ext_ri(FW r, IMM i1, IMM i2, IMM i3) { jit_abort(_T("fmov_ext_ri: no FPU on AArch64")); }
+/* compemu.c still has the x86 names: real variants come with translation */
+void gen_bswap_32(uae_u32 r) { mid_bswap_32(r); }
+void gen_bswap_16(uae_u32 r) { mid_bswap_16(r); }
+/* the 2021 compemu.c calls setzflg_l(r); the AArch64 one needs a scratch register */
+void setzflg_l(RW4 r) { simulate_bsf(S11, r); }
+#else
 MIDFUNC(0,live_flags,(void))
 {
 	live.flags_on_stack=TRASH;
@@ -4487,6 +4555,7 @@ MENDFUNC(2,frem1_rr,(FRW d, FR s))
 	f_unlock(d);
 }
 MENDFUNC(2,fmul_rr,(FRW d, FR s))
+#endif /* CPU_arm64 */
 
 	/********************************************************************
 	* Support functions exposed to gencomp. CREATE time                *
@@ -5001,10 +5070,24 @@ static void prepare_for_call_2(void)
  * Memory access and related functions, CREATE time                 *
  ********************************************************************/
 
+#ifdef CPU_arm64
+/* The JIT keeps native addresses as their low 32 bits: rebuild the host
+ * pointer (the Amiga memory is one block inside a single 4GB window) */
+STATIC_INLINE uintptr a64_full_ptr(uae_u32 v)
+{
+	return (uintptr)natmem_offset + (uae_u32)(v - (uae_u32)(uintptr)natmem_offset);
+}
+#endif
+
 void register_branch(uae_u32 not_taken, uae_u32 taken, uae_u8 cond)
 {
+#ifdef CPU_arm64
+	next_pc_p=a64_full_ptr(not_taken);
+	taken_pc_p=a64_full_ptr(taken);
+#else
 	next_pc_p=not_taken;
 	taken_pc_p=taken;
+#endif
 	branch_cc=cond;
 }
 
@@ -5020,6 +5103,13 @@ static uae_u32 get_handler_address(uae_u32 addr)
 	return PTR_TO_UINT32(&(bi->direct_handler_to_use));
 }
 
+#ifdef CPU_arm64
+static uintptr get_handler(uintptr addr)
+{
+	blockinfo* bi=get_blockinfo_addr_new((void*)addr,0);
+	return (uintptr)bi->direct_handler_to_use;
+}
+#else
 static uae_u32 get_handler(uae_u32 addr)
 {
 	uae_u32 cl=cacheline(addr);
@@ -5031,12 +5121,16 @@ static uae_u32 get_handler(uae_u32 addr)
 #endif
 	return PTR_TO_UINT32(bi->direct_handler_to_use);
 }
+#endif
 
 static void load_handler(int reg, uae_u32 addr)
 {
 	mov_l_rm(reg,get_handler_address(addr));
 }
 
+#ifdef CPU_arm64
+#include "compemu_mem_arm64.c"
+#else
 /* This version assumes that it is writing *real* memory, and *will* fail
 *  if that assumption is wrong! No branches, no second chances, just
 *  straight go-for-it attitude */
@@ -5392,7 +5486,15 @@ would --- otherwise we end up translating everything twice */
 #endif
 }
 
+#endif /* CPU_arm64 */
+
 /* base, target and tmp are registers, but dp is the actual opcode extension word */
+#ifdef CPU_arm64
+/* the AArch64 midfunc takes the multiplier, the x86 one the shift */
+#define LEA_SCALE(s) (1 << (s))
+#else
+#define LEA_SCALE(s) (s)
+#endif
 void calc_disp_ea_020(int base, uae_u32 dp, int target, int tmp)
 {
 	int reg = (dp >> 12) & 15;
@@ -5450,10 +5552,10 @@ void calc_disp_ea_020(int base, uae_u32 dp, int target, int tmp)
 	else { /* 68000 version */
 		if ((dp & 0x800) == 0) { /* Sign extend */
 			sign_extend_16_rr(target,reg);
-			lea_l_brr_indexed(target,base,target,regd_shift,(uae_s32)(uae_s8)dp);
+			lea_l_brr_indexed(target,base,target,LEA_SCALE(regd_shift),(uae_s32)(uae_s8)dp);
 		}
 		else {
-			lea_l_brr_indexed(target,base,reg,regd_shift,(uae_s32)(uae_s8)dp);
+			lea_l_brr_indexed(target,base,reg,LEA_SCALE(regd_shift),(uae_s32)(uae_s8)dp);
 		}
 	}
 	forget_about(tmp);
@@ -5497,6 +5599,9 @@ void alloc_cache(void)
 
 	if (canbang) {
 		/* Set up signal handler to catch illegal natmem accesses */
+#ifdef CPU_arm64
+		install_exception_handler();
+#else
 #ifdef _WIN32
 		jitwin_install_vec();
 #else
@@ -5505,6 +5610,7 @@ void alloc_cache(void)
 		sigemptyset (&act.sa_mask);
 		act.sa_flags = SA_SIGINFO;
 		sigaction (SIGSEGV, &act, NULL);
+#endif
 #endif
 
 		/* Cache for generating illegal natmem access handler. */
@@ -5716,6 +5822,54 @@ static void check_checksum(void)
 }
 
 
+#ifdef CPU_arm64
+STATIC_INLINE void create_popalls(void)
+{
+	current_compile_p=popallspace;
+	set_target(current_compile_p);
+
+	/* single entry: save x28/x30, x28 = base of the Amiga memory */
+	pushall_call_handler = get_target();
+	raw_push_regs_to_preserve();
+	raw_mov_l_rm(REG_PC_TMP,(uintptr)&regs.pc_p);
+	raw_and_l_ri(REG_PC_TMP,TAGMASK);
+	raw_jmp_m_indexed((uintptr)cache_tags,REG_PC_TMP,sizeof(cacheline));
+
+	/* exit points */
+	align_target(16);
+	popall_do_nothing=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)do_nothing);
+	align_target(16);
+	popall_execute_normal=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)execute_normal);
+	align_target(16);
+	popall_cache_miss=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)cache_miss);
+	align_target(16);
+	popall_smc_miss=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)smc_miss);
+	align_target(16);
+	popall_recompile_block=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)recompile_block);
+	align_target(16);
+	popall_exec_nostats=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)exec_nostats);
+	align_target(16);
+	popall_check_checksum=get_target();
+	raw_pop_preserved_regs();
+	raw_jmp((uintptr)check_checksum);
+
+	flush_cpu_icache((void *)popallspace, (void *)get_target());
+	current_compile_p=get_target();
+}
+
+#else
 STATIC_INLINE void create_popalls(void)
 {
 	int i,r;
@@ -5868,6 +6022,8 @@ STATIC_INLINE void create_popalls(void)
 #endif // x64
 }
 
+#endif
+
 STATIC_INLINE void reset_lists(void)
 {
 	int i;
@@ -5910,6 +6066,9 @@ static void prepare_block(blockinfo* bi)
 	bi->status=BI_NEW;
 	bi->havestate=0;
 	//bi->env=empty_ss;
+#ifdef CPU_arm64
+	flush_cpu_icache((void *)bi->direct_pen, (void *)target);
+#endif
 }
 
 void compemu_reset(void)
@@ -5918,11 +6077,26 @@ void compemu_reset(void)
 }
 
 /* SIGSEGV handler for direct memory accesses that hit special memory */
+#ifdef CPU_arm64
+/* the AArch64 handler comes with codegen_arm64.c */
+#else
 #include "jit_segv_libretro.c"
+#endif
+
+#ifdef CPU_arm64
+#include "compemu_native_arm64.c"
+#endif
 
 void build_comp(void)
 {
-#ifdef CPU_64_BIT
+#ifdef CPU_arm64
+	/* addresses are built as 64 bit constants: no 2GB limit */
+	if (!cache_tags) {
+		cache_tags = (cacheline *)calloc(TAGSIZE, sizeof(cacheline));
+		if (!cache_tags)
+			jit_abort(_T("JIT: can't allocate cache_tags"));
+	}
+#elif defined(CPU_64_BIT)
 	if (!cache_tags) {
 		/* below 2GB, above the Amiga memory (see retrodep/memory.c) */
 		uintptr hint;
@@ -5957,6 +6131,9 @@ void build_comp(void)
 	raw_init_cpu();
 
 	write_log (_T("JIT: Setting signal handler\n"));
+#ifdef CPU_arm64
+	install_exception_handler();
+#else
 #ifdef _WIN32
 	jitwin_install_vec();
 #else
@@ -5965,6 +6142,7 @@ void build_comp(void)
 	sigemptyset(&act.sa_mask);
 	act.sa_flags = SA_SIGINFO;
 	sigaction(SIGSEGV, &act, 0);
+#endif
 #endif
 
 	write_log (_T("JIT: Building Compiler function table\n"));
@@ -6051,6 +6229,13 @@ void build_comp(void)
 	}
 #endif
 
+#ifdef CPU_arm64
+	/* only the instructions accepted by a64_native_enabled() are translated */
+	for (opcode = 0; opcode < 65536; opcode++)
+		if (!a64_native_enabled(opcode))
+			compfunctbl[opcode] = nfcompfunctbl[opcode] = NULL;
+#endif
+
 	count=0;
 	for (opcode = 0; opcode < 65536; opcode++) {
 		if (compfunctbl[opcode])
@@ -6068,6 +6253,11 @@ void build_comp(void)
 		cache_tags[i+1].bi=NULL;
 	}
 	compemu_reset();
+#ifdef CPU_arm64
+	a64_probe();
+	if (getenv("PUAE_A64_SELFTEST"))
+		a64_selftest();
+#endif
 
 	for (i=0;i<N_REGS;i++) {
 		empty_ss.nat[i].holds=-1;
@@ -6301,7 +6491,11 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 			for (q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, 2);
 		}
 		smc_jmp = (uae_u8 *)get_target();
+#ifdef CPU_arm64
+		emit_long(0xD503201F); /* nop, becomes "b <check>" */
+#else
 		emit_byte(0xe9); emit_long(0);
+#endif
 		smc_body = (uae_u8 *)get_target();
 
 		if (bi->count>=0) { /* Need to generate countdown code */
@@ -6392,6 +6586,13 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 						*/
 
 						if (i<blocklen-1) {
+#ifdef CPU_arm64
+							uae_u32* branchadd;
+
+							raw_mov_l_rm(0,(uintptr)specflags);
+							raw_test_l_rr(0,0);
+							branchadd=a64_jcc_fwd(NATIVE_CC_EQ);
+#else
 							uae_s8* branchadd;
 
 							raw_mov_l_rm(0,PTR_TO_UINT32(specflags));
@@ -6399,10 +6600,15 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 							raw_jz_b_oponly();
 							branchadd=(uae_s8*)get_target();
 							emit_byte(0);
+#endif
 							raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 							//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 							raw_jmp(VALUE_TO_PTR(popall_do_nothing));
+#ifdef CPU_arm64
+							a64_patch_jcc_fwd(branchadd, get_target());
+#else
 							*branchadd=PTR_TO_UINT32(get_target()) - PTR_TO_UINT32(branchadd)-1;
+#endif
 						}
 					}
 			}
@@ -6457,17 +6663,29 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				flush_keepflags();
 #endif
 				tmp=live; /* ouch! This is big... */
+#ifdef CPU_arm64
+				raw_jcc_l_oponly(a64_cc_x86(cc)); /* generated code uses x86 condition numbers */
+				branchadd=(uae_u32*)get_target();
+				emit_long(0);
+#else
 				raw_jcc_l_oponly(cc);
 				branchadd=(uae_u32*)get_target();
 				emit_long(0);
+#endif
 				/* predicted outcome */
 				tbi=get_blockinfo_addr_new((void*)VALUE_TO_PTR(t1),1);
 				match_states(&(tbi->env));
 				//flush(1); /* Can only get here if was_comp==1 */
 				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+#ifdef CPU_arm64
+				raw_jcc_l_oponly(NATIVE_CC_PL);
+				tba=(uae_u32*)get_target();
+				emit_jmp_target(get_handler(t1));
+#else
 				raw_jcc_l_oponly(9);
 				tba=(uae_u32*)get_target();
 				emit_long(get_handler(t1)-(PTR_TO_UINT32(tba)+4));
+#endif
 				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),t1);
 				//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 				raw_jmp(VALUE_TO_PTR(popall_do_nothing));
@@ -6475,16 +6693,26 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 
 				align_target(16);
 				/* not-predicted outcome */
+#ifdef CPU_arm64
+				write_jmp_target(branchadd, (cpuop_func *)get_target());
+#else
 				*branchadd = PTR_TO_UINT32(get_target()) - (PTR_TO_UINT32(branchadd) + 4);
+#endif
 				live=tmp; /* Ouch again */
 				tbi=get_blockinfo_addr_new((void*)VALUE_TO_PTR(t2),1);
 				match_states(&(tbi->env));
 
 				//flush(1); /* Can only get here if was_comp==1 */
 				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+#ifdef CPU_arm64
+				raw_jcc_l_oponly(NATIVE_CC_PL);
+				tba=(uae_u32*)get_target();
+				emit_jmp_target(get_handler(t2));
+#else
 				raw_jcc_l_oponly(9);
 				tba=(uae_u32*)get_target();
 				emit_long(get_handler(t2)-(PTR_TO_UINT32(tba)+4));
+#endif
 				raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),t2);
 				//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 				raw_jmp(VALUE_TO_PTR(popall_do_nothing));
@@ -6510,11 +6738,19 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 					raw_and_l_ri(r,TAGMASK);
 					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
 					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+#ifdef CPU_arm64
+					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(cacheline),NATIVE_CC_PL);
+#else
 					raw_cmov_l_rm_indexed(r2,JITPTR cache_tags,r,sizeof(cacheline),9);
+#endif
 					raw_jmp_r(r2);
 				}
 				else if (was_comp && isconst(PC_P)) {
+#ifdef CPU_arm64
+					uintptr v=a64_full_ptr(live.state[PC_P].val);
+#else
 					uae_u32 v=live.state[PC_P].val;
+#endif
 					uae_u32* tba;
 					blockinfo* tbi;
 
@@ -6522,9 +6758,15 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 					match_states(&(tbi->env));
 
 					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+#ifdef CPU_arm64
+					raw_jcc_l_oponly(NATIVE_CC_PL);
+					tba=(uae_u32*)get_target();
+					emit_jmp_target(get_handler(v));
+#else
 					raw_jcc_l_oponly(9);
 					tba=(uae_u32*)get_target();
 					emit_long(get_handler(v) - (PTR_TO_UINT32(tba) + 4));
+#endif
 					raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),v);
 					//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 					raw_jmp(VALUE_TO_PTR(popall_do_nothing));
@@ -6543,7 +6785,11 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 					raw_and_l_ri(r,TAGMASK);
 					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
 					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+#ifdef CPU_arm64
+					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(cacheline),NATIVE_CC_PL);
+#else
 					raw_cmov_l_rm_indexed(r2,JITPTR cache_tags,r,sizeof(cacheline),9);
+#endif
 					raw_jmp_r(r2);
 				}
 			}
@@ -6570,7 +6816,11 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 		{
 			uae_u8 *chk;
 			if (jit_smc_n == 0) {
+#ifdef CPU_arm64
+				/* the nop placed at the start of the block stays */
+#else
 				smc_jmp[0] = 0x0f; smc_jmp[1] = 0x1f; smc_jmp[2] = 0x44; smc_jmp[3] = 0x00; smc_jmp[4] = 0x00;
+#endif
 			} else {
 				int q;
 				uae_s32 rel;
@@ -6611,14 +6861,25 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 					}
 				}
 				raw_jmp(PTR_TO_UINT32(smc_body));
+#ifdef CPU_arm64
+				if (!a64_in_branch_range((uintptr)smc_jmp, (uintptr)chk))
+					jit_abort(_T("JIT AArch64: SMC check out of range"));
+				*(uae_u32 *)smc_jmp = a64_b_insn((uintptr)smc_jmp, (uintptr)chk);
+				(void)rel;
+#else
 				rel = (uae_s32)(chk - (smc_jmp + 5));
 				memcpy(smc_jmp + 1, &rel, 4);
+#endif
 			}
 		}
 		log_dump();
 		align_target(32);
 		UDISFN(direct_handler_p, target)
 
+#ifdef CPU_arm64
+		/* the whole block, from its non-direct handler */
+		flush_cpu_icache((void *)bi->handler, (void *)target);
+#endif
 		current_compile_p=get_target();
 
 		raise_in_cl_list(bi);
