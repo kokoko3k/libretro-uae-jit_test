@@ -1,0 +1,1065 @@
+/*
+ *  codegen_arm64.c - raw AArch64 instruction emitters for the JIT
+ *
+ *  Low-level layer of the AArch64 back end. It provides the same "raw_*"
+ *  entry points the x86 back end provides, with the same meaning, so the
+ *  generic JIT code in compemu_support.cpp can use either.
+ *
+ *  Register usage:
+ *    x0-x15   allocatable native registers (all caller-saved)
+ *    x16,x17  scratch registers owned by this layer (REG_WORK1/REG_WORK2)
+ *    x30      return address: saved by the entry stub (pushall) and
+ *             restored by every exit stub (popall_*)
+ *
+ *  Absolute addresses are always built as 64-bit constants, so (unlike on
+ *  x86-64) no table or buffer has to live below 2GB.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ */
+
+#include "flags_arm.h"
+
+#define REG_RESULT 0
+#define REG_PAR1 0
+#define REG_PAR2 1
+#define REG_PC_PRE 0
+#define REG_PC_TMP 1
+#define REG_WORK1 16
+#define REG_WORK2 17
+#define FLAG_NREG1 -1
+#define FLAG_NREG2 -1
+#define FLAG_NREG3 -1
+#define SHIFTCOUNT_NREG -1
+#define MUL_NREG1 -1
+#define MUL_NREG2 -1
+
+#define STACK_ALIGN		16
+#define STACK_OFFSET	0
+#define STACK_SHADOW_SPACE 0
+
+#define JIT_A64_SP 31
+#define JIT_A64_ZR 31
+
+uae_s8 always_used[] = { -1 };
+uae_s8 can_byte[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-1};
+uae_s8 can_word[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,-1};
+/* all allocatable registers are caller-saved */
+uae_u8 call_saved[N_REGS] = {0};
+/* nothing of x0-x15 has to be preserved; x30 is handled explicitly */
+static const uae_u8 need_to_preserve[N_REGS] = {0};
+
+/* flag clobber rules: the logical operations below all set N and Z (and
+ * clear C and V), like their x86 counterparts */
+#define CLOBBER_ADD  clobber_flags()
+#define CLOBBER_MOV
+#define CLOBBER_LEA
+#define CLOBBER_BSF clobber_flags()
+#define CLOBBER_SBB clobber_flags()
+#define CLOBBER_BT clobber_flags()
+#define CLOBBER_SE32
+#define CLOBBER_SE16
+#define CLOBBER_SE8
+#define CLOBBER_CMOV
+#define CLOBBER_SUB clobber_flags()
+#define CLOBBER_ROL clobber_flags()
+#define CLOBBER_ADC clobber_flags()
+#define CLOBBER_SHLL clobber_flags()
+#define CLOBBER_SHRL clobber_flags()
+#define CLOBBER_SHRA clobber_flags()
+#define CLOBBER_CMP clobber_flags()
+#define CLOBBER_SETCC
+#define CLOBBER_ZE16
+#define CLOBBER_ZE8
+#define CLOBBER_SW32
+#define CLOBBER_SW16
+#define CLOBBER_AND  clobber_flags()
+#define CLOBBER_OR   clobber_flags()
+#define CLOBBER_XOR  clobber_flags()
+#define CLOBBER_TEST clobber_flags()
+
+/* x86 flag layout helpers are not used here */
+#define FLAG_GLUE(x) x
+
+#define compemu_raw_add_l_mi(a,b)		raw_add_l_mi(a,b)
+#define compemu_raw_and_l_ri(a,b)		raw_and_l_ri(a,b)
+#define compemu_raw_bswap_32(a)			raw_bswap_32(a)
+#define compemu_raw_call(a)				raw_call(a)
+#define compemu_raw_cmov_l_rm_indexed(a,b,c,d,e)	raw_cmov_l_rm_indexed(a,b,c,d,e)
+#define compemu_raw_cmp_l_mi(a,b)		raw_cmp_l_mi(a,b)
+#define compemu_raw_cmp_w_mi(a,b)		raw_cmp_w_mi(a,b)
+#define compemu_raw_cmp_l_mi8(a,b)		raw_cmp_l_mi(a,b)
+#define compemu_raw_jcc_l_oponly(a)		raw_jcc_l_oponly(a)
+#define compemu_raw_jl(a)				raw_jl(a)
+#define compemu_raw_jmp(a)				raw_jmp(a)
+#define compemu_raw_jmp_m_indexed(a,b,c)	raw_jmp_m_indexed(a,b,c)
+#define compemu_raw_jmp_r(a)			raw_jmp_r(a)
+#define compemu_raw_jnz(a)				raw_jnz(a)
+#define compemu_raw_mov_b_mr(a,b)		raw_mov_b_mr(a,b)
+#define compemu_raw_mov_l_mi(a,b)		raw_mov_l_mi(a,b)
+#define compemu_raw_mov_l_mr(a,b)		raw_mov_l_mr(a,b)
+#define compemu_raw_mov_l_ri(a,b)		raw_mov_l_ri(a,b)
+#define compemu_raw_mov_l_rm(a,b)		raw_mov_l_rm(a,b)
+#define compemu_raw_mov_l_rr(a,b)		raw_mov_l_rr(a,b)
+#define compemu_raw_mov_w_mr(a,b)		raw_mov_w_mr(a,b)
+#define compemu_raw_sub_l_mi(a,b)		raw_sub_l_mi(a,b)
+#define compemu_raw_test_l_rr(a,b) 		raw_test_l_rr(a,b)
+#define compemu_raw_zero_extend_16_rr(a,b)	raw_zero_extend_16_rr(a,b)
+#define compemu_raw_lea_l_brr(a,b,c)	raw_lea_l_brr(a,b,c)
+#define compemu_raw_lea_l_rr_indexed(a,b,c,d)	raw_lea_l_rr_indexed(a,b,c,d)
+#define compemu_raw_bt_l_ri(a,b)		raw_bt_l_ri(a,b)
+
+#define LOWFUNC_A64 static inline void
+
+/*************************************************************************
+ * Instruction encoders                                                  *
+ *************************************************************************/
+
+static inline void a64_emit(uae_u32 insn)
+{
+	emit_long(insn);
+}
+
+/* mov wd/xd, #imm: movz + movk for the non-zero 16-bit chunks */
+static inline void a64_mov32_imm(int d, uae_u32 v)
+{
+	uae_u32 lo = v & 0xffff, hi = v >> 16;
+	a64_emit(0x52800000 | (lo << 5) | d);               /* movz wd, #lo */
+	if (hi)
+		a64_emit(0x72A00000 | (hi << 5) | d);       /* movk wd, #hi, lsl 16 */
+}
+
+static inline void a64_mov64_imm(int d, uae_u64 v)
+{
+	int first = 1;
+	for (int hw = 0; hw < 4; hw++) {
+		uae_u32 chunk = (v >> (16 * hw)) & 0xffff;
+		if (chunk || (hw == 3 && first)) {
+			if (first)
+				a64_emit(0xD2800000 | (hw << 21) | (chunk << 5) | d); /* movz */
+			else
+				a64_emit(0xF2800000 | (hw << 21) | (chunk << 5) | d); /* movk */
+			first = 0;
+		}
+	}
+	if (first)
+		a64_emit(0xD2800000 | d);                   /* movz xd, #0 */
+}
+
+/* always exactly four instructions (patchable) */
+static inline void a64_mov64_imm_fixed(int d, uae_u64 v)
+{
+	a64_emit(0xD2800000 | (0 << 21) | (((v >>  0) & 0xffff) << 5) | d);
+	a64_emit(0xF2800000 | (1 << 21) | (((v >> 16) & 0xffff) << 5) | d);
+	a64_emit(0xF2800000 | (2 << 21) | (((v >> 32) & 0xffff) << 5) | d);
+	a64_emit(0xF2800000 | (3 << 21) | (((v >> 48) & 0xffff) << 5) | d);
+}
+
+static inline void a64_ldst_imm0(uae_u32 base_op, int rt, int rn)
+{
+	a64_emit(base_op | (rn << 5) | rt);
+}
+#define A64_LDR_W 0xB9400000
+#define A64_STR_W 0xB9000000
+#define A64_LDR_X 0xF9400000
+#define A64_STR_X 0xF9000000
+#define A64_LDRH  0x79400000
+#define A64_STRH  0x79000000
+#define A64_LDRB  0x39400000
+#define A64_STRB  0x39000000
+
+static inline void a64_br(int r)    { a64_emit(0xD61F0000 | (r << 5)); }
+static inline void a64_blr(int r)   { a64_emit(0xD63F0000 | (r << 5)); }
+static inline void a64_ret(void)    { a64_emit(0xD65F03C0); }
+static inline void a64_nop(void)    { a64_emit(0xD503201F); }
+
+/* branch (unconditional, imm26) from the current position to 'target' */
+static inline bool a64_in_branch_range(uintptr from, uintptr to)
+{
+	intptr d = (intptr)to - (intptr)from;
+	return d >= -(intptr)0x8000000 && d < (intptr)0x8000000;
+}
+
+static inline uae_u32 a64_b_insn(uintptr from, uintptr to)
+{
+	intptr d = ((intptr)to - (intptr)from) >> 2;
+	return 0x14000000 | ((uae_u32)d & 0x03ffffff);
+}
+
+/*************************************************************************
+ * raw_* API (same names/meaning as the x86 back end)                    *
+ *************************************************************************/
+
+LOWFUNC_A64 raw_mov_l_ri(int d, uae_u32 s)       { a64_mov32_imm(d, s); }
+/* byte/word immediate: only the low 8/16 bits of the register change (like x86 mov al/ax,imm) */
+LOWFUNC_A64 raw_mov_w_ri(int d, uae_u16 s)
+{
+	a64_mov32_imm(REG_WORK1, s);
+	a64_emit(0x33000000 | (15 << 10) | (REG_WORK1 << 5) | d);   /* bfxil wd,w16,#0,#16 */
+}
+LOWFUNC_A64 raw_mov_b_ri(int d, uae_u8 s)
+{
+	a64_mov32_imm(REG_WORK1, s);
+	a64_emit(0x33000000 | (7 << 10) | (REG_WORK1 << 5) | d);    /* bfxil wd,w16,#0,#8 */
+}
+LOWFUNC_A64 raw_mov_q_ri(int d, uae_u64 s)       { a64_mov64_imm(d, s); }
+LOWFUNC_A64 raw_mov_l_rr(int d, int s)           { a64_emit(0x2A0003E0 | (s << 16) | d); }
+LOWFUNC_A64 raw_mov_q_r(int d, int s)            { a64_emit(0xAA0003E0 | (s << 16) | d); }
+
+LOWFUNC_A64 raw_mov_l_rm(int d, uintptr mem)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDR_W, d, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_mov_l_mr(uintptr mem, int s)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_STR_W, s, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_mov_w_mr(uintptr mem, int s)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_STRH, s, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_mov_b_mr(uintptr mem, int s)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_STRB, s, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_mov_w_mi(uintptr mem, uae_u16 imm)
+{
+	a64_mov32_imm(REG_WORK1, imm);
+	a64_mov64_imm(REG_WORK2, mem);
+	a64_emit(0x79000000 | (REG_WORK2 << 5) | REG_WORK1);     /* strh w16,[x17] */
+}
+LOWFUNC_A64 raw_mov_b_mi(uintptr mem, uae_u8 imm)
+{
+	a64_mov32_imm(REG_WORK1, imm);
+	a64_mov64_imm(REG_WORK2, mem);
+	a64_emit(0x39000000 | (REG_WORK2 << 5) | REG_WORK1);     /* strb w16,[x17] */
+}
+LOWFUNC_A64 raw_mov_l_mi(uintptr mem, uae_u32 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_mov32_imm(REG_WORK2, imm);
+	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_mov_q_mi(uintptr mem, uae_u64 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_mov64_imm(REG_WORK2, imm);
+	a64_ldst_imm0(A64_STR_X, REG_WORK2, REG_WORK1);
+}
+
+/* [mem] -= imm / += imm (32 bit); flags are those of the operation.
+ * Small immediates are encoded directly; for big ones x15 is borrowed
+ * (saved on the stack, which does not touch the flags). */
+LOWFUNC_A64 raw_sub_l_mi(uintptr mem, uae_u32 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	if (imm < 4096) {
+		a64_emit(0x71000000 | (imm << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* subs w17,w17,#imm */
+	} else {
+		a64_emit(0xF81F0FEF);                                                /* str x15,[sp,#-16]! */
+		a64_mov32_imm(15, imm);
+		a64_emit(0x6B000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);    /* subs w17,w17,w15 */
+		a64_emit(0xF84107EF);                                                /* ldr x15,[sp],#16 */
+	}
+	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_add_l_mi(uintptr mem, uae_u32 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	if (imm < 4096) {
+		a64_emit(0x31000000 | (imm << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* adds w17,w17,#imm */
+	} else {
+		a64_emit(0xF81F0FEF);
+		a64_mov32_imm(15, imm);
+		a64_emit(0x2B000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);    /* adds w17,w17,w15 */
+		a64_emit(0xF84107EF);
+	}
+	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+}
+
+LOWFUNC_A64 raw_cmp_l_mi(uintptr mem, uae_u32 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	a64_mov32_imm(REG_WORK1, imm);
+	a64_emit(0x6B00001F | (REG_WORK1 << 16) | (REG_WORK2 << 5));    /* cmp w17, w16 */
+}
+
+LOWFUNC_A64 raw_cmp_w_mi(uintptr mem, uae_u16 imm)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDRH, REG_WORK2, REG_WORK1);
+	a64_mov32_imm(REG_WORK1, imm);
+	a64_emit(0x6B00001F | (REG_WORK1 << 16) | (REG_WORK2 << 5));
+}
+
+LOWFUNC_A64 raw_test_l_rr(int a, int b)          { a64_emit(0x6A00001F | (b << 16) | (a << 5)); }
+/* byte/word test: AND, move the interesting bits to the top, then TST so N and Z come out right */
+LOWFUNC_A64 raw_test_w_rr(int a, int b)
+{
+	a64_emit(0x0A000000 | (b << 16) | (a << 5) | REG_WORK1);              /* and w16,wa,wb */
+	a64_emit(0x53000000 | (16 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK1);  /* lsl w16,w16,#16 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));           /* tst w16,w16 */
+}
+LOWFUNC_A64 raw_test_b_rr(int a, int b)
+{
+	a64_emit(0x0A000000 | (b << 16) | (a << 5) | REG_WORK1);
+	a64_emit(0x53000000 | (8 << 16) | (7 << 10) | (REG_WORK1 << 5) | REG_WORK1);  /* lsl w16,w16,#24 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));
+}
+
+/* d += i; flags as for an addition (C = carry out, same meaning as on x86) */
+LOWFUNC_A64 raw_add_l_ri(int d, uae_u32 i)
+{
+	if (i < 4096) {
+		a64_emit(0x31000000 | (i << 10) | (d << 5) | d);          /* adds wd,wd,#i */
+	} else {
+		a64_mov32_imm(REG_WORK1, i);
+		a64_emit(0x2B000000 | (REG_WORK1 << 16) | (d << 5) | d);  /* adds wd,wd,w16 */
+	}
+}
+
+/* d op= s; N and Z reflect the result, C and V are cleared (as on x86).
+ * AArch64 has no flag-setting ORR/EOR, hence the extra TST. */
+LOWFUNC_A64 raw_or_l(int d, int s)
+{
+	a64_emit(0x2A000000 | (s << 16) | (d << 5) | d);    /* orr wd,wd,ws */
+	raw_test_l_rr(d, d);
+}
+LOWFUNC_A64 raw_xor_l(int d, int s)
+{
+	a64_emit(0x4A000000 | (s << 16) | (d << 5) | d);    /* eor wd,wd,ws */
+	raw_test_l_rr(d, d);
+}
+/* byte/word OR: only the low 8/16 bits of d change; N and Z come from that part */
+LOWFUNC_A64 raw_or_w(int d, int s)
+{
+	a64_emit(0x2A000000 | (s << 16) | (d << 5) | REG_WORK1);                    /* orr w16,wd,ws */
+	a64_emit(0x33000000 | (15 << 10) | (REG_WORK1 << 5) | d);                   /* bfxil wd,w16,#0,#16 */
+	a64_emit(0x53000000 | (16 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK1);  /* lsl w16,w16,#16 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                 /* tst w16,w16 */
+}
+LOWFUNC_A64 raw_or_b(int d, int s)
+{
+	a64_emit(0x2A000000 | (s << 16) | (d << 5) | REG_WORK1);
+	a64_emit(0x33000000 | (7 << 10) | (REG_WORK1 << 5) | d);
+	a64_emit(0x53000000 | (8 << 16) | (7 << 10) | (REG_WORK1 << 5) | REG_WORK1);
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));
+}
+static inline int a64_cc_x86(int cc);
+
+/* add with flags (C = carry out, same meaning as on x86) */
+LOWFUNC_A64 raw_add_l(int d, int s)
+{
+	a64_emit(0x2B000000 | (s << 16) | (d << 5) | d);    /* adds wd,wd,ws */
+}
+/* *(uint8 *)mem = condition ? 1 : 0   (cc is an ARM condition code) */
+LOWFUNC_A64 raw_setcc_m(uintptr mem, int cc)
+{
+	a64_emit(0x1A9F07E0 | ((a64_cc_x86(cc) ^ 1) << 12) | REG_WORK1);          /* cset w16, cc */
+	a64_mov64_imm(REG_WORK2, mem);
+	a64_emit(0x39000000 | (REG_WORK2 << 5) | REG_WORK1);          /* strb w16,[x17] */
+}
+LOWFUNC_A64 raw_sign_extend_32_rr(int d, int s)  { a64_emit(0x93407C00 | (s << 5) | d); }   /* sxtw */
+LOWFUNC_A64 raw_sign_extend_8_rr(int d, int s)   { a64_emit(0x13001C00 | (s << 5) | d); }   /* sxtb */
+LOWFUNC_A64 raw_sign_extend_16_rr(int d, int s)  { a64_emit(0x13003C00 | (s << 5) | d); }   /* sxth */
+
+static inline void a64_bfi_x(int d, int n, int lsb, int width);
+/* ---- bit test support (BTST) ---- */
+/* bt: carry := bit (b mod 32) of r */
+LOWFUNC_A64 raw_bt_l_rr(int r, int b)
+{
+	a64_emit(0x1AC02400 | (b << 16) | (r << 5) | REG_WORK1);                         /* lsr w16,wr,wb */
+	a64_emit(0x53000000 | (1 << 16) | (0 << 10) | (REG_WORK1 << 5) | REG_WORK1);      /* lsl w16,w16,#31 */
+	a64_emit(0x2B000000 | (REG_WORK1 << 16) | (REG_WORK1 << 5) | JIT_A64_ZR);         /* adds wzr,w16,w16 */
+}
+/* d = d - s - carry (carry has the x86 meaning here) */
+LOWFUNC_A64 raw_sbb_l(int d, int s)
+{
+	a64_emit(0x1A9F07E0 | (NATIVE_CC_CC << 12) | REG_WORK1);                          /* cset w16, cs */
+	a64_emit(0x4B000000 | (s << 16) | (d << 5) | d);                                  /* sub wd,wd,ws */
+	a64_emit(0x4B000000 | (REG_WORK1 << 16) | (d << 5) | d);                          /* sub wd,wd,w16 */
+}
+/* Z := (s == 0), the other flags are kept */
+LOWFUNC_A64 raw_flags_set_zero(int s, int tmp)
+{
+	(void)tmp;
+	a64_emit(0x5AC01000 | (s << 5) | REG_WORK2);                                      /* clz w17,ws */
+	a64_emit(0x53000000 | (5 << 16) | (31 << 10) | (REG_WORK2 << 5) | REG_WORK2);     /* lsr w17,w17,#5 */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                 /* mrs x16,nzcv */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 30, 1);
+	a64_emit(0xD51B4200 | REG_WORK1);                                                 /* msr nzcv,x16 */
+}
+
+/* ---- subtraction / comparison ----
+ * On AArch64 the carry after a subtraction is "no borrow", the opposite of
+ * the 68k (and x86) carry. The carry is flipped right after the operation so
+ * that everything downstream (flag conversion, X copy, branches) sees the
+ * same meaning as on x86. */
+static inline void a64_flip_carry(void)
+{
+	a64_emit(0xD53B4200 | REG_WORK2);           /* mrs x17, nzcv  (x16 may hold a result) */
+	a64_emit(0x52000000 | (3 << 16) | (REG_WORK2 << 5) | REG_WORK2);   /* eor w17,w17,#0x20000000 */
+	a64_emit(0xD51B4200 | REG_WORK2);           /* msr nzcv, x17 */
+}
+
+/* d = d - (s or imm) for 8/16/32 bits; with store==0 only the flags are produced */
+static inline void a64_subcmp(int d, int s, int isimm, uae_u32 imm, int bits, int store)
+{
+	int rd = store ? d : 31;
+	if (bits == 32) {
+		if (isimm && imm < 4096) {
+			a64_emit(0x71000000 | (imm << 10) | (d << 5) | rd);             /* subs wd,wd,#imm */
+		} else {
+			if (isimm) { a64_mov32_imm(REG_WORK2, imm); s = REG_WORK2; }
+			a64_emit(0x6B000000 | (s << 16) | (d << 5) | rd);                /* subs wd,wd,ws */
+		}
+		a64_flip_carry();
+		return;
+	}
+	int sh = 32 - bits;
+	/* work on the top bits so that N/Z/C/V are those of the narrow operation */
+	a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (d << 5) | REG_WORK1);   /* lsl w16,wd,#sh (immr = 32-sh = bits) */
+	if (isimm) {
+		a64_mov32_imm(REG_WORK2, (imm << sh));
+	} else {
+		a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (s << 5) | REG_WORK2);  /* lsl w17,ws,#sh */
+	}
+	a64_emit(0x6B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);          /* subs w16,w16,w17 */
+	a64_flip_carry();
+	if (store) {
+		a64_emit(0x53000000 | (sh << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1); /* lsr w16,w16,#sh */
+		a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);              /* bfxil wd,w16,#0,#bits */
+	}
+}
+LOWFUNC_A64 raw_sub_l(int d, int s)             { a64_subcmp(d, s, 0, 0, 32, 1); }
+LOWFUNC_A64 raw_sub_w(int d, int s)             { a64_subcmp(d, s, 0, 0, 16, 1); }
+LOWFUNC_A64 raw_sub_b(int d, int s)             { a64_subcmp(d, s, 0, 0, 8, 1); }
+LOWFUNC_A64 raw_sub_l_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i, 32, 1); }
+LOWFUNC_A64 raw_sub_w_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i & 0xffff, 16, 1); }
+LOWFUNC_A64 raw_sub_b_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i & 0xff, 8, 1); }
+LOWFUNC_A64 raw_cmp_l(int d, int s)             { a64_subcmp(d, s, 0, 0, 32, 0); }
+LOWFUNC_A64 raw_cmp_w(int d, int s)             { a64_subcmp(d, s, 0, 0, 16, 0); }
+LOWFUNC_A64 raw_cmp_b(int d, int s)             { a64_subcmp(d, s, 0, 0, 8, 0); }
+LOWFUNC_A64 raw_cmp_l_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i, 32, 0); }
+LOWFUNC_A64 raw_cmp_w_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i & 0xffff, 16, 0); }
+LOWFUNC_A64 raw_cmp_b_ri(int d, uae_u32 i)      { a64_subcmp(d, 0, 1, i & 0xff, 8, 0); }
+
+/* ---- 8/16 bit logic and addition: only the low bits of d change, N/Z (and C/V for add) are those of the narrow operation ---- */
+static inline void a64_narrow_logic(int d, int s, int bits, uae_u32 opc)
+{
+	int sh = 32 - bits;
+	a64_emit(opc | (s << 16) | (d << 5) | REG_WORK1);                           /* op w16,wd,ws */
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);           /* bfxil wd,w16,#0,#bits */
+	a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl w16,w16,#sh */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                /* tst w16,w16 */
+	(void)sh;
+}
+LOWFUNC_A64 raw_and_w(int d, int s)  { a64_narrow_logic(d, s, 16, 0x0A000000); }
+LOWFUNC_A64 raw_and_b(int d, int s)  { a64_narrow_logic(d, s, 8,  0x0A000000); }
+LOWFUNC_A64 raw_xor_w(int d, int s)  { a64_narrow_logic(d, s, 16, 0x4A000000); }
+LOWFUNC_A64 raw_xor_b(int d, int s)  { a64_narrow_logic(d, s, 8,  0x4A000000); }
+LOWFUNC_A64 raw_or_l_ri(int d, uae_u32 i)
+{
+	a64_mov32_imm(REG_WORK1, i);
+	raw_or_l(d, REG_WORK1);
+}
+/* d += s or imm on the low 8/16 bits; C is the carry out of the narrow addition (x86 meaning) */
+static inline void a64_addn(int d, int s, int isimm, uae_u32 imm, int bits)
+{
+	int sh = 32 - bits;
+	a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (d << 5) | REG_WORK1);   /* lsl w16,wd,#sh */
+	if (isimm)
+		a64_mov32_imm(REG_WORK2, (imm << sh));
+	else
+		a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (s << 5) | REG_WORK2);  /* lsl w17,ws,#sh */
+	a64_emit(0x2B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);          /* adds w16,w16,w17 */
+	a64_emit(0x53000000 | (sh << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1);    /* lsr w16,w16,#sh */
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);                 /* bfxil wd,w16,#0,#bits */
+}
+LOWFUNC_A64 raw_add_w(int d, int s)             { a64_addn(d, s, 0, 0, 16); }
+LOWFUNC_A64 raw_add_b(int d, int s)             { a64_addn(d, s, 0, 0, 8); }
+LOWFUNC_A64 raw_add_w_ri(int d, uae_u32 i)      { a64_addn(d, 0, 1, i & 0xffff, 16); }
+LOWFUNC_A64 raw_add_b_ri(int d, uae_u32 i)      { a64_addn(d, 0, 1, i & 0xff, 8); }
+
+/* ---- immediate shifts with 68k flags: C = last bit shifted out, N/Z from the result, V = 0.
+ * AArch64 has no flag-setting immediate shifts, so the carry is extracted separately and
+ * merged into NZCV after a TST (which also clears V). kind: 0 = lsl, 1 = lsr, 2 = asr ---- */
+static inline void a64_shift_ri(int r, uae_u32 n, int kind, int bits)
+{
+	int sh = 32 - bits;
+	if (n == 0 || n > 31)
+		return;
+	if (kind == 0) {
+		int src = r;
+		if (bits < 32) {
+			a64_emit(0x53000000 | ((32 - sh) << 16) | ((31 - sh) << 10) | (r << 5) | REG_WORK1);  /* lsl w16,wr,#sh */
+			src = REG_WORK1;
+		}
+		a64_emit(0x53000000 | ((32 - n) << 16) | (31 << 10) | (src << 5) | REG_WORK2);  /* lsr w17,src,#(32-n) */
+		a64_emit(0x53000000 | (((32 - n) & 31) << 16) | ((31 - n) << 10) | (src << 5) | src);        /* lsl src,src,#n */
+		a64_emit(0x6A00001F | (src << 16) | (src << 5));                                             /* tst src,src */
+		if (bits < 32) {
+			a64_emit(0x53000000 | (sh << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1);          /* lsr w16,w16,#sh */
+			a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | r);                       /* bfxil wr,w16,#0,#bits */
+		}
+	} else {
+		uae_u32 base = kind == 1 ? 0x53000000 : 0x13000000;   /* ubfm / sbfm */
+		int src = r;
+		if (bits < 32) {
+			if (kind == 1)
+				a64_emit(0x53000000 | ((bits - 1) << 10) | (r << 5) | REG_WORK1);                   /* zero extend */
+			else
+				a64_emit((bits == 8 ? 0x13001C00 : 0x13003C00) | (r << 5) | REG_WORK1);             /* sxtb / sxth */
+			src = REG_WORK1;
+		}
+		a64_emit(base | ((n - 1) << 16) | (31 << 10) | (src << 5) | REG_WORK2);                      /* sh w17,src,#(n-1) */
+		a64_emit(base | (n << 16) | (31 << 10) | (src << 5) | src);                                  /* sh src,src,#n */
+		a64_emit(0x6A00001F | (src << 16) | (src << 5));                                             /* tst src,src */
+		if (bits < 32)
+			a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | r);                       /* bfxil wr,w16,#0,#bits */
+	}
+	a64_emit(0xD53B4200 | REG_WORK1);                                                                /* mrs x16,nzcv */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 29, 1);                                                          /* C := bit 0 of x17 */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                                /* msr nzcv,x16 */
+}
+LOWFUNC_A64 raw_shll_b_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 0, 8); }
+LOWFUNC_A64 raw_shll_w_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 0, 16); }
+LOWFUNC_A64 raw_shll_l_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 0, 32); }
+LOWFUNC_A64 raw_shrl_b_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 1, 8); }
+LOWFUNC_A64 raw_shrl_w_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 1, 16); }
+LOWFUNC_A64 raw_shrl_l_ri_f(int r, uae_u32 i) { a64_shift_ri(r, i, 1, 32); }
+LOWFUNC_A64 raw_shra_b_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 2, 8); }
+LOWFUNC_A64 raw_shra_w_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 2, 16); }
+LOWFUNC_A64 raw_shra_l_ri(int r, uae_u32 i)   { a64_shift_ri(r, i, 2, 32); }
+LOWFUNC_A64 raw_clear_overflow(void)
+{
+	a64_emit(0xD53B4200 | REG_WORK1);
+	a64_bfi_x(REG_WORK1, 31, 28, 1);                                                                 /* V := 0 */
+	a64_emit(0xD51B4200 | REG_WORK1);
+}
+
+LOWFUNC_A64 raw_lea_l_brr(int d, int s, uae_u32 offset);
+/* d = s + (index << log2(factor)) + offset */
+static inline int a64_log2_factor(uae_u32 factor) { return factor == 8 ? 3 : factor == 4 ? 2 : factor == 2 ? 1 : 0; }
+LOWFUNC_A64 raw_lea_l_rr_indexed(int d, int s, int index, uae_u32 factor)
+{
+	a64_emit(0x0B000000 | (index << 16) | (a64_log2_factor(factor) << 10) | (s << 5) | d);   /* add wd,ws,wi,lsl #sh */
+}
+LOWFUNC_A64 raw_lea_l_brr_indexed(int d, int s, int index, uae_u32 factor, uae_u32 offset)
+{
+	raw_lea_l_rr_indexed(d, s, index, factor);
+	raw_lea_l_brr(d, d, offset);
+}
+/* rotate left (SWAP uses 16); flags are not produced, SWAP sets them with a TST afterwards */
+LOWFUNC_A64 raw_rol_l_ri(int r, uae_u32 i)
+{
+	i &= 31;
+	if (i)
+		a64_emit(0x13800000 | (r << 16) | ((32 - i) << 10) | (r << 5) | r);   /* ror wr,wr,#(32-i) */
+}
+
+LOWFUNC_A64 raw_and_l(int d, int s)
+{
+	a64_emit(0x6A000000 | (s << 16) | (d << 5) | d);    /* ands wd,wd,ws */
+}
+LOWFUNC_A64 raw_and_l_ri(int r, uae_u32 imm)
+{
+	a64_mov32_imm(REG_WORK1, imm);
+	a64_emit(0x6A000000 | (REG_WORK1 << 16) | (r << 5) | r);   /* ands: sets N,Z like x86 */
+}
+LOWFUNC_A64 raw_zero_extend_16_rr(int d, int s)  { a64_emit(0x53003C00 | (s << 5) | d); }
+LOWFUNC_A64 raw_zero_extend_8_rr(int d, int s)   { a64_emit(0x53001C00 | (s << 5) | d); }
+LOWFUNC_A64 raw_bswap_32(int r)                  { a64_emit(0x5AC00800 | (r << 5) | r); }
+
+/* d = s + offset (32 bit) */
+LOWFUNC_A64 raw_lea_l_brr(int d, int s, uae_u32 offset)
+{
+	if (offset < 4096)
+		a64_emit(0x11000000 | (offset << 10) | (s << 5) | d);              /* add wd, ws, #off */
+	else if ((uae_u32)(-(int32_t)offset) < 4096)
+		a64_emit(0x51000000 | (((uae_u32)(-(int32_t)offset)) << 10) | (s << 5) | d); /* sub */
+	else {
+		a64_mov32_imm(REG_WORK1, offset);
+		a64_emit(0x0B000000 | (REG_WORK1 << 16) | (s << 5) | d);
+	}
+}
+
+LOWFUNC_A64 raw_push_l_r(int r)  { a64_emit(0xF81F0FE0 | r); }  /* str xr,[sp,#-16]! */
+LOWFUNC_A64 raw_pop_l_r(int r)   { a64_emit(0xF84107E0 | r); }  /* ldr xr,[sp],#16 */
+
+LOWFUNC_A64 raw_dec_sp(int off)  { if (off) a64_emit(0xD10003FF | (off << 10)); }
+LOWFUNC_A64 raw_inc_sp(int off)  { if (off) a64_emit(0x910003FF | (off << 10)); }
+
+/* the return address (x30) is the only register that must survive blocks */
+/* x30 (return address) and x28 (base of the emulated memory, see below) are
+ * kept on the stack across the whole chain of compiled blocks */
+#define JIT_A64_MEMBASE 28
+LOWFUNC_A64 raw_push_regs_to_preserve(void)
+{
+	a64_emit(0xA9BF7BFC);                                    /* stp x28,x30,[sp,#-16]! */
+	a64_mov64_imm(JIT_A64_MEMBASE, (uae_u64)(uintptr)NATMEM_OFFSET);
+}
+LOWFUNC_A64 raw_pop_preserved_regs(void)    { a64_emit(0xA8C17BFC); }   /* ldp x28,x30,[sp],#16 */
+
+LOWFUNC_A64 raw_emit_nop_filler(int nbytes)
+{
+	for (int i = 0; i + 3 < nbytes; i += 4)
+		a64_nop();
+}
+
+/* ---- direct access to the emulated memory ----
+ * Guest address (32 bit, in a w register) + x28 = host address. The 32-bit
+ * register is zero-extended by 'uxtw', so no stale upper bits can leak in.
+ * 'pend' is an offset the register allocator still has to add to the register
+ * (lazy offsets); the memory base itself is never part of it. */
+static inline int a64_guest_addr(int s, uae_u32 pend)
+{
+	if (!pend)
+		return s;
+	if (pend < 4096) {
+		a64_emit(0x11000000 | (pend << 10) | (s << 5) | REG_WORK1);   /* add w16,ws,#pend */
+	} else {
+		a64_mov32_imm(REG_WORK2, pend);
+		a64_emit(0x0B000000 | (REG_WORK2 << 16) | (s << 5) | REG_WORK1); /* add w16,ws,w17 */
+	}
+	return REG_WORK1;
+}
+#define A64_MEM_LDR_W  0xB8604800
+#define A64_MEM_LDR_H  0x78604800
+#define A64_MEM_LDR_B  0x38604800
+#define A64_MEM_STR_W  0xB8204800
+#define A64_MEM_STR_H  0x78204800
+#define A64_MEM_STR_B  0x38204800
+static inline void a64_mem_op(uae_u32 op, int rt, int ra)
+{
+	a64_emit(op | (ra << 16) | (JIT_A64_MEMBASE << 5) | rt);
+}
+/* bfxil wd, wn, #0, #width: replace the low bits of d, keep the rest */
+static inline void a64_bfxil_low(int d, int n, int width)
+{
+	a64_emit(0x33000000 | ((width - 1) << 10) | (n << 5) | d);
+}
+
+LOWFUNC_A64 raw_mov_l_brR(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_LDR_W, d, a64_guest_addr(s, pend));
+}
+LOWFUNC_A64 raw_mov_w_brR(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_LDR_H, REG_WORK2, a64_guest_addr(s, pend));
+	a64_bfxil_low(d, REG_WORK2, 16);
+}
+LOWFUNC_A64 raw_mov_b_brR(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_LDR_B, REG_WORK2, a64_guest_addr(s, pend));
+	a64_bfxil_low(d, REG_WORK2, 8);
+}
+LOWFUNC_A64 raw_mov_l_bRr(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_STR_W, s, a64_guest_addr(d, pend));
+}
+LOWFUNC_A64 raw_mov_w_bRr(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_STR_H, s, a64_guest_addr(d, pend));
+}
+LOWFUNC_A64 raw_mov_b_bRr(int d, int s, uae_u32 pend)
+{
+	a64_mem_op(A64_MEM_STR_B, s, a64_guest_addr(d, pend));
+}
+
+/* ---- accesses through a "native address" register (guest address + low 32 bits of NATMEM_OFFSET, as
+ * produced by get_n_addr): the guest address is recovered and used with the x28 base register ---- */
+static inline int a64_native_addr(int d, int offset)
+{
+	uae_u32 c = (uae_u32)((uintptr)NATMEM_OFFSET) - (uae_u32)(int32_t)(int8_t)offset;
+	a64_mov32_imm(REG_WORK2, c);
+	a64_emit(0x4B000000 | (REG_WORK2 << 16) | (d << 5) | REG_WORK1);       /* sub w16,wd,w17 */
+	return REG_WORK1;
+}
+LOWFUNC_A64 raw_mov_l_Rr(int d, int s, uae_u32 offset)  { a64_mem_op(A64_MEM_STR_W, s, a64_native_addr(d, offset)); }
+LOWFUNC_A64 raw_mov_w_Rr(int d, int s, uae_u32 offset)  { a64_mem_op(A64_MEM_STR_H, s, a64_native_addr(d, offset)); }
+LOWFUNC_A64 raw_mov_b_Rr(int d, int s, uae_u32 offset)  { a64_mem_op(A64_MEM_STR_B, s, a64_native_addr(d, offset)); }
+LOWFUNC_A64 raw_mov_l_rR(int d, int s, uae_u32 offset)  { a64_mem_op(A64_MEM_LDR_W, d, a64_native_addr(s, offset)); }
+LOWFUNC_A64 raw_mov_w_rR(int d, int s, uae_u32 offset)
+{
+	a64_mem_op(A64_MEM_LDR_H, REG_WORK2, a64_native_addr(s, offset));
+	a64_bfxil_low(d, REG_WORK2, 16);
+}
+LOWFUNC_A64 raw_mov_b_rR(int d, int s, uae_u32 offset)
+{
+	a64_mem_op(A64_MEM_LDR_B, REG_WORK2, a64_native_addr(s, offset));
+	a64_bfxil_low(d, REG_WORK2, 8);
+}
+
+/* ---- add with carry (ADDX): C has the x86 meaning (carry out of the addition) ---- */
+LOWFUNC_A64 raw_adc_l(int d, int s)             { a64_emit(0x3A000000 | (s << 16) | (d << 5) | d); }   /* adcs wd,wd,ws */
+static inline void a64_adcn(int d, int s, int bits)
+{
+	int sh = 32 - bits;
+	a64_emit(0xF81F0FEF);                                                     /* str x15,[sp,#-16]! */
+	a64_emit(0x1A9F07E0 | (NATIVE_CC_CC << 12) | 15);                         /* cset w15,cs   (carry in) */
+	a64_emit(0x53000000 | ((bits - 1) << 10) | (d << 5) | REG_WORK1);         /* ubfx w16,wd,#0,#bits */
+	a64_emit(0x53000000 | ((bits - 1) << 10) | (s << 5) | REG_WORK2);         /* ubfx w17,ws,#0,#bits */
+	a64_emit(0x0B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);  /* add w16,w16,w17 */
+	a64_emit(0x0B000000 | (15 << 16) | (REG_WORK1 << 5) | REG_WORK1);         /* add w16,w16,w15  -> r */
+	a64_emit(0x4A000000 | (REG_WORK1 << 16) | (d << 5) | REG_WORK2);          /* eor w17,wd,w16 */
+	a64_emit(0x4A000000 | (REG_WORK1 << 16) | (s << 5) | 15);                 /* eor w15,ws,w16 */
+	a64_emit(0x0A000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);         /* and w17,w17,w15 */
+	a64_emit(0x53000000 | (bits - 1) << 16 | (31 << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* lsr w17,w17,#(bits-1) -> V in bit 0 */
+	a64_emit(0x53000000 | (bits << 16) | (bits << 10) | (REG_WORK1 << 5) | 15);            /* ubfx w15,w16,#bits,#1 -> C */
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);         /* bfxil wd,w16,#0,#bits */
+	a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl w16,w16,#sh */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));              /* tst w16,w16 */
+	a64_emit(0xD53B4200 | REG_WORK1);                                         /* mrs x16,nzcv */
+	a64_bfi_x(REG_WORK1, 15, 29, 1);                                          /* C */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 28, 1);                                   /* V */
+	a64_emit(0xD51B4200 | REG_WORK1);                                         /* msr nzcv,x16 */
+	a64_emit(0xF84107EF);                                                     /* ldr x15,[sp],#16 */
+	(void)sh;
+}
+LOWFUNC_A64 raw_adc_w(int d, int s)             { a64_adcn(d, s, 16); }
+LOWFUNC_A64 raw_adc_b(int d, int s)             { a64_adcn(d, s, 8); }
+/* C := bit 'bit' of r (N, Z and V are cleared) */
+LOWFUNC_A64 raw_set_carry_from_bit(int r, int bit)
+{
+	a64_emit(0x53000000 | (bit << 16) | (bit << 10) | (r << 5) | REG_WORK1);          /* ubfx w16,wr,#bit,#1 */
+	a64_emit(0x53000000 | (3 << 16) | (2 << 10) | (REG_WORK1 << 5) | REG_WORK1);      /* lsl w16,w16,#29 */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                 /* msr nzcv,x16 */
+}
+
+/* d = *(uae_u32 *)(base + index * factor), base being a host address (table lookup) */
+LOWFUNC_A64 raw_mov_l_rm_indexed(int d, uintptr base, int index, uae_u32 factor)
+{
+	a64_mov64_imm(REG_WORK1, (uae_u64)base);
+	a64_emit(0x8B204000 | (index << 16) | (a64_log2_factor(factor) << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* add x16,x16,wi,uxtw #sh */
+	a64_emit(0xB9400000 | (REG_WORK1 << 5) | d);                                                            /* ldr wd,[x16] */
+}
+/* partial register moves: only the low 16/8 bits of d change (as on x86) */
+LOWFUNC_A64 raw_mov_w_rr(int d, int s)   { a64_bfxil_low(d, s, 16); }
+LOWFUNC_A64 raw_mov_b_rr(int d, int s)   { a64_bfxil_low(d, s, 8); }
+LOWFUNC_A64 raw_mov_w_rm(int d, uintptr mem)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDRH, REG_WORK2, REG_WORK1);
+	a64_bfxil_low(d, REG_WORK2, 16);
+}
+LOWFUNC_A64 raw_mov_b_rm(int d, uintptr mem)
+{
+	a64_mov64_imm(REG_WORK1, mem);
+	a64_ldst_imm0(A64_LDRB, REG_WORK2, REG_WORK1);
+	a64_bfxil_low(d, REG_WORK2, 8);
+}
+/* swap the bytes of the low 16 bits, keep the upper half */
+LOWFUNC_A64 raw_bswap_16(int r)
+{
+	a64_emit(0x5AC00400 | (r << 5) | REG_WORK1);       /* rev16 w16, wr */
+	a64_bfxil_low(r, REG_WORK1, 16);
+}
+
+
+/* ---- helpers for calling the memory bank functions ---- */
+LOWFUNC_A64 raw_shrl_l_ri(int r, uae_u32 i)       /* lsr wr, wr, #i */
+{
+	a64_emit(0x53000000 | (i << 16) | (31 << 10) | (r << 5) | r);
+}
+/* d = *(uint64 *)(base + index * 8); index is a w register (zero-extended) */
+LOWFUNC_A64 raw_mov_q_rm_indexed(int d, uintptr base, int index, int factor)
+{
+	a64_mov64_imm(REG_WORK1, base);
+	a64_emit(0xF8605800 | (index << 16) | (REG_WORK1 << 5) | d);   /* ldr xd,[x16,wi,uxtw #3] */
+}
+/* d = *(uint64 *)(s + offset), offset multiple of 8 */
+LOWFUNC_A64 raw_mov_q_rR(int d, int s, uae_u32 offset)
+{
+	a64_emit(0xF9400000 | ((offset / 8) << 10) | (s << 5) | d);
+}
+
+/* ---- calls and jumps ---- */
+
+LOWFUNC_A64 raw_call(uintptr t)
+{
+	a64_mov64_imm(REG_WORK1, t);
+	a64_blr(REG_WORK1);
+}
+
+LOWFUNC_A64 raw_call_r(int r)     { a64_blr(r); }
+
+/* Test hook: -DA64_FORCE_FAR makes every jump to the shared stubs use the long form,
+ * as on Android where the stubs are far from the code cache. */
+#ifdef A64_FORCE_FAR
+#define A64_JMP_NEAR(here, t) 0
+#else
+#define A64_JMP_NEAR(here, t) a64_in_branch_range(here, t)
+#endif
+
+LOWFUNC_A64 raw_jmp(uintptr t)
+{
+	uintptr here = (uintptr)get_target();
+	if (A64_JMP_NEAR(here, t)) {
+		a64_emit(a64_b_insn(here, t));
+	} else {
+		a64_mov64_imm(REG_WORK1, t);
+		a64_br(REG_WORK1);
+	}
+}
+
+LOWFUNC_A64 raw_jmp_r(int r)      { a64_br(r); }
+
+/* jmp [base + r*scale] (64-bit table entries) */
+LOWFUNC_A64 raw_jmp_m_indexed(uintptr base, int r, int scale)
+{
+	(void)scale; /* always sizeof(void *) */
+	a64_mov64_imm(REG_WORK1, base);
+	a64_emit(0xF8607800 | (r << 16) | (REG_WORK1 << 5) | REG_WORK1);    /* ldr x16,[x16,xr,lsl 3] */
+	a64_br(REG_WORK1);
+}
+
+/* d = cc ? [base + r*scale] : d   (64-bit entries) */
+LOWFUNC_A64 raw_cmov_l_rm_indexed(int d, uintptr base, int r, int scale, int cc)
+{
+	(void)scale;
+	a64_mov64_imm(REG_WORK1, base);
+	a64_emit(0xF8607800 | (r << 16) | (REG_WORK1 << 5) | REG_WORK2);    /* ldr x17,[x16,xr,lsl 3] */
+	a64_emit(0x9A800000 | (d << 16) | (cc << 12) | (REG_WORK2 << 5) | d); /* csel xd,x17,xd,cc */
+}
+
+/*
+ * Conditional jump to a patchable target. The x86 version emits the opcode
+ * and lets the caller emit a 32-bit displacement afterwards; here the opcode
+ * part is "skip the next instruction if the condition is NOT met" and the
+ * caller reserves 4 bytes (one instruction) that later hold a 'b target'.
+ */
+/*
+ * The generated code (compemu.c) uses x86 condition numbers (O NO B AE E NE
+ * BE A S NS P NP L GE LE G). Our flags keep the x86 meaning of C (set after a
+ * subtraction when there is a borrow, see a64_flip_carry), so most conditions
+ * map to one ARM condition. A (C=0 and Z=0) and BE (C=1 or Z=1) have no
+ * single ARM condition: they are done with two conditional branches, which
+ * leave the flags untouched. Pseudo codes for those two:
+ */
+#define A64CC_X86_A   16
+#define A64CC_X86_BE  17
+static inline int a64_cc_x86(int cc)
+{
+	static const signed char t[16] = { 6, 7, 2, 3, 0, 1, A64CC_X86_BE, A64CC_X86_A,
+	                                   4, 5, -1, -1, 11, 10, 13, 12 };
+	if (cc < 0 || cc > 15 || t[cc] < 0)
+		jit_abort("JIT AArch64: unsupported condition %d", cc);
+	return t[cc];
+}
+
+LOWFUNC_A64 raw_jcc_l_oponly(int cc)
+{
+	if (cc == A64CC_X86_A) {
+		a64_emit(0x54000000 | (3 << 5) | NATIVE_CC_CS);     /* b.cs +12 (skip) */
+		a64_emit(0x54000000 | (2 << 5) | NATIVE_CC_EQ);     /* b.eq +8  (skip) */
+	} else if (cc == A64CC_X86_BE) {
+		a64_emit(0x54000000 | (2 << 5) | NATIVE_CC_CS);     /* b.cs +8  (to the slot) */
+		a64_emit(0x54000000 | (2 << 5) | NATIVE_CC_NE);     /* b.ne +8  (skip) */
+	} else
+		a64_emit(0x54000000 | (2 << 5) | (cc ^ 1));         /* b.!cc +8 */
+}
+
+/* d = (cc ? 1 : 0) in the low byte; cc is an x86 condition number */
+LOWFUNC_A64 raw_setcc(int d, int cc)
+{
+	int c = a64_cc_x86(cc);
+	if (c == A64CC_X86_A) {
+		a64_emit(0x1A9F07E0 | (NATIVE_CC_EQ << 12) | REG_WORK1);                 /* cset w16, ne */
+		a64_emit(0x1A800000 | (REG_WORK1 << 16) | (NATIVE_CC_CS << 12) | (31 << 5) | REG_WORK1); /* csel w16,wzr,w16,cs */
+	} else if (c == A64CC_X86_BE) {
+		a64_emit(0x1A9F07E0 | (NATIVE_CC_NE << 12) | REG_WORK1);                 /* cset w16, eq */
+		a64_mov32_imm(REG_WORK2, 1);
+		a64_emit(0x1A800000 | (REG_WORK1 << 16) | (NATIVE_CC_CS << 12) | (REG_WORK2 << 5) | REG_WORK1); /* csel w16,w17,w16,cs */
+	} else
+		a64_emit(0x1A9F07E0 | ((c ^ 1) << 12) | REG_WORK1);                      /* cset w16, cc */
+	a64_emit(0x33000000 | (7 << 10) | (REG_WORK1 << 5) | d);                      /* bfxil wd,w16,#0,#8 */
+}
+
+/* if (cc) d = s; cc is an x86 condition number */
+LOWFUNC_A64 raw_cmov_l_rr(int d, int s, int cc)
+{
+	int c = a64_cc_x86(cc);
+	if (c == A64CC_X86_A) {
+		a64_emit(0x1A800000 | (s << 16) | (NATIVE_CC_CS << 12) | (d << 5) | REG_WORK2); /* csel w17,wd,ws,cs */
+		a64_emit(0x1A800000 | (REG_WORK2 << 16) | (NATIVE_CC_EQ << 12) | (d << 5) | d);  /* csel wd,wd,w17,eq */
+	} else if (c == A64CC_X86_BE) {
+		a64_emit(0x1A800000 | (d << 16) | (NATIVE_CC_CS << 12) | (s << 5) | d);         /* csel wd,ws,wd,cs */
+		a64_emit(0x1A800000 | (d << 16) | (NATIVE_CC_EQ << 12) | (s << 5) | d);         /* csel wd,ws,wd,eq */
+	} else
+		a64_emit(0x1A800000 | (d << 16) | (c << 12) | (s << 5) | d);                    /* csel wd,ws,wd,cc */
+}
+
+/* Conditional jump to an absolute target. The condition has to skip the WHOLE jump:
+ * one instruction when the target is in range of 'b', otherwise the 5-instruction
+ * far form (mov x16,#imm64 ; br x16). */
+LOWFUNC_A64 a64_jcc_abs(int cc, uintptr t)
+{
+	uintptr here = (uintptr)get_target() + 4;
+	if (A64_JMP_NEAR(here, t)) {
+		raw_jcc_l_oponly(cc);
+		a64_emit(a64_b_insn(here, t));
+	} else {
+		a64_emit(0x54000000 | (6 << 5) | (cc ^ 1));         /* b.!cc over the 5 instructions */
+		a64_mov64_imm_fixed(REG_WORK1, t);
+		a64_br(REG_WORK1);
+	}
+}
+
+LOWFUNC_A64 raw_jl(uintptr t)  { a64_jcc_abs(NATIVE_CC_LT, t); }
+LOWFUNC_A64 raw_jnz(uintptr t) { a64_jcc_abs(NATIVE_CC_NE, t); }
+
+/* forward conditional branch with a short displacement, patched later */
+static inline uae_u32 *a64_jcc_fwd(int cc)
+{
+	uae_u32 *p = (uae_u32 *)get_target();
+	a64_emit(0x54000000 | cc);                          /* b.cc +0 */
+	return p;
+}
+
+static inline void a64_patch_jcc_fwd(uae_u32 *p, uae_u8 *to)
+{
+	intptr d = ((intptr)to - (intptr)p) >> 2;
+	*p = (*p & ~(0x7ffffu << 5)) | (((uae_u32)d & 0x7ffff) << 5);
+}
+
+/* the 4-byte slot reserved after raw_jcc_l_oponly(); also used for the
+ * direct block-to-block jumps that are patched afterwards */
+static inline void emit_jmp_target(uintptr a)
+{
+	uintptr here = (uintptr)get_target();
+	if (!a64_in_branch_range(here, a))
+		jit_abort("JIT AArch64: block jump out of range");
+	a64_emit(a64_b_insn(here, a));
+}
+
+/*************************************************************************
+ * Flags: AArch64 has N,Z,C,V in bits 31..28 of NZCV                     *
+ *************************************************************************/
+
+/*
+ * regflags.cznv keeps the layout the interpreter uses (N=15 Z=14 C=8 V=0),
+ * so native NZCV is converted when it is moved to/from a register.
+ */
+static inline void a64_ubfx_w(int d, int n, int lsb, int width)
+{
+	a64_emit(0x53000000 | (lsb << 16) | ((lsb + width - 1) << 10) | (n << 5) | d);
+}
+static inline void a64_bfi_w(int d, int n, int lsb, int width)
+{
+	a64_emit(0x33000000 | (((32 - lsb) & 31) << 16) | ((width - 1) << 10) | (n << 5) | d);
+}
+static inline void a64_bfi_x(int d, int n, int lsb, int width)
+{
+	a64_emit(0xB3400000 | (((64 - lsb) & 63) << 16) | ((width - 1) << 10) | (n << 5) | d);
+}
+
+LOWFUNC_A64 raw_flags_to_reg(int r)
+{
+	a64_emit(0xD53B4200 | REG_WORK1);                 /* mrs x16, nzcv */
+	a64_emit(0x52800000 | r);                         /* mov wr, #0 */
+	a64_ubfx_w(REG_WORK2, REG_WORK1, 30, 2);          /* Z (bit0), N (bit1) */
+	a64_bfi_w(r, REG_WORK2, 14, 2);
+	a64_ubfx_w(REG_WORK2, REG_WORK1, 29, 1);          /* C */
+	a64_bfi_w(r, REG_WORK2, 8, 1);
+	a64_ubfx_w(REG_WORK2, REG_WORK1, 28, 1);          /* V */
+	a64_bfi_w(r, REG_WORK2, 0, 1);
+}
+
+LOWFUNC_A64 raw_reg_to_flags(int r)
+{
+	a64_emit(0xD2800000 | REG_WORK1);                 /* mov x16, #0 */
+	a64_ubfx_w(REG_WORK2, r, 14, 2);
+	a64_bfi_x(REG_WORK1, REG_WORK2, 30, 2);
+	a64_ubfx_w(REG_WORK2, r, 8, 1);
+	a64_bfi_x(REG_WORK1, REG_WORK2, 29, 1);
+	a64_ubfx_w(REG_WORK2, r, 0, 1);
+	a64_bfi_x(REG_WORK1, REG_WORK2, 28, 1);
+	a64_emit(0xD51B4200 | REG_WORK1);                 /* msr nzcv, x16 */
+}
+
+/* bt: carry := bit 'b' of r */
+LOWFUNC_A64 raw_bt_l_ri(int r, int b)
+{
+	a64_ubfx_w(REG_WORK1, r, b, 1);
+	a64_emit(0x53000000 | (1 << 16) | (0 << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl w16,w16,#31 */
+	a64_emit(0x2B000000 | (REG_WORK1 << 16) | (REG_WORK1 << 5) | JIT_A64_ZR);      /* adds wzr,w16,w16 */
+}
+
+static inline void raw_load_flagreg(uae_u32 target)
+{
+	raw_mov_l_rm(target, JITPTR live.state[FLAGTMP].mem);
+}
+
+static inline void raw_load_flagx(uae_u32 target)
+{
+	raw_mov_l_rm(target, JITPTR live.state[FLAGX].mem);
+}
+
+/*************************************************************************
+ * Cache maintenance                                                     *
+ *************************************************************************/
+
+static inline void flush_cpu_icache(void *start, void *stop)
+{
+	__builtin___clear_cache((char *)start, (char *)stop);
+}
+
+static inline void write_jmp_target(uae_u32 *jmpaddr, cpuop_func *a)
+{
+	uintptr here = (uintptr)jmpaddr;
+	if (!a64_in_branch_range(here, (uintptr)a))
+		jit_abort("JIT AArch64: block jump out of range");
+	*jmpaddr = a64_b_insn(here, (uintptr)a);
+	flush_cpu_icache((void *)jmpaddr, (void *)(jmpaddr + 1));
+}
+
+/*************************************************************************
+ * FPU: the AArch64 back end leaves all FPU instructions to the          *
+ * interpreter for now                                                   *
+ *************************************************************************/
+
+static inline void raw_fp_init(void) { }
+static inline void raw_fp_cleanup_drop(void) { }
+#define A64_NO_FPU() jit_abort("JIT AArch64: native FPU code is not available")
+#define raw_fmov_rr(...)          A64_NO_FPU()
+#define raw_fmov_rm(...)          A64_NO_FPU()
+#define raw_fmov_mr(...)          A64_NO_FPU()
+#define raw_fmov_ext_rm(...)      A64_NO_FPU()
+#define raw_fmov_ext_mr(...)      A64_NO_FPU()
+#define raw_fmov_mr_drop(...)     A64_NO_FPU()
+#define raw_fmov_ext_mr_drop(...) A64_NO_FPU()
+
+/* SIGSEGV handler for direct memory access */
+#include "exception_handler_arm64.c"
+
+/*************************************************************************
+ * CPU setup                                                             *
+ *************************************************************************/
+
+static void raw_init_cpu(void)
+{
+	align_loops = 16;
+	align_jumps = 16;
+	have_cmov = true;
+}
+
+static bool target_check_bsf(void)
+{
+	return false;
+}
