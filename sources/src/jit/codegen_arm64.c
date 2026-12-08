@@ -938,6 +938,50 @@ static inline void a64_patch_jcc_fwd(uae_u32 *p, uae_u8 *to)
 	*p = (*p & ~(0x7ffffu << 5)) | (((uae_u32)d & 0x7ffff) << 5);
 }
 
+/* Compact "has this code changed?" check for the entry of a block.
+ * One base register for a whole run of words (ldur reaches +-255 bytes), every word
+ * is compared with an immediate and the results are chained with ccmp, so the whole
+ * check ends in a single b.ne. x15 is free: no 68k register is live at a block entry.
+ * *chain is 0 for the first compare of the check. */
+static inline void a64_smc_run(const uae_u8 *start, const uae_u8 *end, int *chain)
+{
+	const uae_u8 *c = start, *base = NULL;
+	while (c < end) {
+		int sz = (end - c >= 4) ? 4 : 2, off;
+		if (!base || c - base > 252) {
+			a64_mov64_imm(REG_WORK1, (uintptr)c);
+			base = c;
+		}
+		off = (int)(c - base);
+		if (sz == 4) {
+			uae_u32 v;
+			memcpy(&v, c, 4);
+			a64_emit(0xB8400000 | ((uae_u32)(off & 0x1ff) << 12) | (REG_WORK1 << 5) | REG_WORK2); /* ldur w17,[x16,#off] */
+			a64_mov32_imm(15, v);
+		} else {
+			uae_u16 v;
+			memcpy(&v, c, 2);
+			a64_emit(0x78400000 | ((uae_u32)(off & 0x1ff) << 12) | (REG_WORK1 << 5) | REG_WORK2); /* ldurh w17,[x16,#off] */
+			a64_mov32_imm(15, v);
+		}
+		if (*chain)
+			a64_emit(0x7A400000 | (15 << 16) | (REG_WORK2 << 5));   /* ccmp w17,w15,#0,eq */
+		else
+			a64_emit(0x6B00001F | (15 << 16) | (REG_WORK2 << 5));   /* cmp w17,w15 */
+		*chain = 1;
+		c += sz;
+	}
+}
+
+/* b.ne fail (the code that reports a changed block, placed before the check) */
+static inline void a64_smc_branch_fail(const uae_u8 *fail)
+{
+	intptr d = ((intptr)fail - (intptr)get_target()) >> 2;
+	if (d < -(1 << 18) || d >= (1 << 18))
+		jit_abort("JIT AArch64: SMC fail stub out of range");
+	a64_emit(0x54000000 | (((uae_u32)d & 0x7ffff) << 5) | 1);
+}
+
 /* the 4-byte slot reserved after raw_jcc_l_oponly(); also used for the
  * direct block-to-block jumps that are patched afterwards */
 static inline void emit_jmp_target(uintptr a)

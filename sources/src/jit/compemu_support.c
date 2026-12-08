@@ -6831,6 +6831,9 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				/* join the noted words that touch or overlap into runs, and check
 				 * each run with as few (32 bit) compares as possible */
 				{
+#ifdef CPU_arm64
+					int a64_chain = 0;
+#endif
 					int a, b;
 					for (a = 1; a < jit_smc_n; a++) { /* insertion sort by address */
 						typeof(jit_smc_note[0]) t = jit_smc_note[a];
@@ -6848,6 +6851,10 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 							if (e2 > end)
 								end = e2;
 						}
+#ifdef CPU_arm64
+						a64_smc_run(start, end, &a64_chain);
+						(void)c;
+#else
 						for (c = start; c < end; ) {
 							if (end - c >= 4) {
 								raw_cmp_l_mi(PTR_TO_UINT32(c), (uae_u32)*(const uae_u32 *)c);
@@ -6858,8 +6865,12 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 							}
 							raw_jnz(PTR_TO_UINT32(fail));
 						}
+#endif
 					}
 				}
+#ifdef CPU_arm64
+				a64_smc_branch_fail(fail);
+#endif
 				raw_jmp(PTR_TO_UINT32(smc_body));
 #ifdef CPU_arm64
 				if (!a64_in_branch_range((uintptr)smc_jmp, (uintptr)chk))
