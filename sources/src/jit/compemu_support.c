@@ -6488,7 +6488,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 		jit_smc_n = 0;
 		{
 			int q;
-			for (q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, 2);
+			for (q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, pc_hist[q].ilen > 2 ? pc_hist[q].ilen : 2);
 		}
 		smc_jmp = (uae_u8 *)get_target();
 #ifdef CPU_arm64
