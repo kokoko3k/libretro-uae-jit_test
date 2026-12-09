@@ -157,6 +157,26 @@ static inline void a64_mov64_imm_fixed(int d, uae_u64 v)
 	a64_emit(0xF2800000 | (3 << 21) | (((v >> 48) & 0xffff) << 5) | d);
 }
 
+/* Address of a global in 'reg': adrp when the page is within +-4GB of the code being
+ * generated (the same page offset is then folded into the ldr/str), otherwise the
+ * four-instruction constant. Returns the page offset in access-size units. */
+static inline uae_u32 a64_addr_base(int reg, uintptr mem, int shift)
+{
+	intptr pc = (intptr)get_target();
+	intptr pg = ((intptr)(mem & ~(uintptr)0xfff) - (intptr)(pc & ~(uintptr)0xfff)) >> 12;
+	uae_u32 lo = (uae_u32)(mem & 0xfff);
+	if (pg >= -(1 << 20) && pg < (1 << 20) && (lo & ((1u << shift) - 1)) == 0) {
+		a64_emit(0x90000000 | (((uae_u32)pg & 3) << 29) | ((((uae_u32)pg >> 2) & 0x7ffff) << 5) | reg);  /* adrp */
+		return lo >> shift;
+	}
+	a64_mov64_imm(reg, mem);
+	return 0;
+}
+static inline void a64_ldst_off(uae_u32 base_op, int rt, int rn, uae_u32 imm12)
+{
+	a64_emit(base_op | (imm12 << 10) | (rn << 5) | rt);
+}
+
 static inline void a64_ldst_imm0(uae_u32 base_op, int rt, int rn)
 {
 	a64_emit(base_op | (rn << 5) | rt);
@@ -210,45 +230,39 @@ LOWFUNC_A64 raw_mov_q_r(int d, int s)            { a64_emit(0xAA0003E0 | (s << 1
 
 LOWFUNC_A64 raw_mov_l_rm(int d, uintptr mem)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_LDR_W, d, REG_WORK1);
+	a64_ldst_off(A64_LDR_W, d, REG_WORK1, a64_addr_base(REG_WORK1, mem, 2));
 }
 
 LOWFUNC_A64 raw_mov_l_mr(uintptr mem, int s)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_STR_W, s, REG_WORK1);
+	a64_ldst_off(A64_STR_W, s, REG_WORK1, a64_addr_base(REG_WORK1, mem, 2));
 }
 
 LOWFUNC_A64 raw_mov_w_mr(uintptr mem, int s)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_STRH, s, REG_WORK1);
+	a64_ldst_off(A64_STRH, s, REG_WORK1, a64_addr_base(REG_WORK1, mem, 1));
 }
 
 LOWFUNC_A64 raw_mov_b_mr(uintptr mem, int s)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_STRB, s, REG_WORK1);
+	a64_ldst_off(A64_STRB, s, REG_WORK1, a64_addr_base(REG_WORK1, mem, 0));
 }
 
 LOWFUNC_A64 raw_mov_w_mi(uintptr mem, uae_u16 imm)
 {
 	a64_mov32_imm(REG_WORK1, imm);
-	a64_mov64_imm(REG_WORK2, mem);
-	a64_emit(0x79000000 | (REG_WORK2 << 5) | REG_WORK1);     /* strh w16,[x17] */
+	a64_emit(0x79000000 | (a64_addr_base(REG_WORK2, mem, 1) << 10) | (REG_WORK2 << 5) | REG_WORK1);     /* strh w16,[x17,#off] */
 }
 LOWFUNC_A64 raw_mov_b_mi(uintptr mem, uae_u8 imm)
 {
 	a64_mov32_imm(REG_WORK1, imm);
-	a64_mov64_imm(REG_WORK2, mem);
-	a64_emit(0x39000000 | (REG_WORK2 << 5) | REG_WORK1);     /* strb w16,[x17] */
+	a64_emit(0x39000000 | (a64_addr_base(REG_WORK2, mem, 0) << 10) | (REG_WORK2 << 5) | REG_WORK1);     /* strb w16,[x17,#off] */
 }
 LOWFUNC_A64 raw_mov_l_mi(uintptr mem, uae_u32 imm)
 {
-	a64_mov64_imm(REG_WORK1, mem);
+	uae_u32 off = a64_addr_base(REG_WORK1, mem, 2);
 	a64_mov32_imm(REG_WORK2, imm);
-	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+	a64_ldst_off(A64_STR_W, REG_WORK2, REG_WORK1, off);
 }
 
 LOWFUNC_A64 raw_mov_q_mi(uintptr mem, uae_u64 imm)
@@ -263,8 +277,8 @@ LOWFUNC_A64 raw_mov_q_mi(uintptr mem, uae_u64 imm)
  * (saved on the stack, which does not touch the flags). */
 LOWFUNC_A64 raw_sub_l_mi(uintptr mem, uae_u32 imm)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	uae_u32 off = a64_addr_base(REG_WORK1, mem, 2);
+	a64_ldst_off(A64_LDR_W, REG_WORK2, REG_WORK1, off);
 	if (imm < 4096) {
 		a64_emit(0x71000000 | (imm << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* subs w17,w17,#imm */
 	} else {
@@ -273,13 +287,13 @@ LOWFUNC_A64 raw_sub_l_mi(uintptr mem, uae_u32 imm)
 		a64_emit(0x6B000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);    /* subs w17,w17,w15 */
 		a64_emit(0xF84107EF);                                                /* ldr x15,[sp],#16 */
 	}
-	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+	a64_ldst_off(A64_STR_W, REG_WORK2, REG_WORK1, off);
 }
 
 LOWFUNC_A64 raw_add_l_mi(uintptr mem, uae_u32 imm)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	uae_u32 off = a64_addr_base(REG_WORK1, mem, 2);
+	a64_ldst_off(A64_LDR_W, REG_WORK2, REG_WORK1, off);
 	if (imm < 4096) {
 		a64_emit(0x31000000 | (imm << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* adds w17,w17,#imm */
 	} else {
@@ -288,21 +302,19 @@ LOWFUNC_A64 raw_add_l_mi(uintptr mem, uae_u32 imm)
 		a64_emit(0x2B000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);    /* adds w17,w17,w15 */
 		a64_emit(0xF84107EF);
 	}
-	a64_ldst_imm0(A64_STR_W, REG_WORK2, REG_WORK1);
+	a64_ldst_off(A64_STR_W, REG_WORK2, REG_WORK1, off);
 }
 
 LOWFUNC_A64 raw_cmp_l_mi(uintptr mem, uae_u32 imm)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_LDR_W, REG_WORK2, REG_WORK1);
+	a64_ldst_off(A64_LDR_W, REG_WORK2, REG_WORK1, a64_addr_base(REG_WORK1, mem, 2));
 	a64_mov32_imm(REG_WORK1, imm);
 	a64_emit(0x6B00001F | (REG_WORK1 << 16) | (REG_WORK2 << 5));    /* cmp w17, w16 */
 }
 
 LOWFUNC_A64 raw_cmp_w_mi(uintptr mem, uae_u16 imm)
 {
-	a64_mov64_imm(REG_WORK1, mem);
-	a64_ldst_imm0(A64_LDRH, REG_WORK2, REG_WORK1);
+	a64_ldst_off(A64_LDRH, REG_WORK2, REG_WORK1, a64_addr_base(REG_WORK1, mem, 1));
 	a64_mov32_imm(REG_WORK1, imm);
 	a64_emit(0x6B00001F | (REG_WORK1 << 16) | (REG_WORK2 << 5));
 }
@@ -371,8 +383,7 @@ LOWFUNC_A64 raw_add_l(int d, int s)
 LOWFUNC_A64 raw_setcc_m(uintptr mem, int cc)
 {
 	a64_emit(0x1A9F07E0 | ((a64_cc_x86(cc) ^ 1) << 12) | REG_WORK1);          /* cset w16, cc */
-	a64_mov64_imm(REG_WORK2, mem);
-	a64_emit(0x39000000 | (REG_WORK2 << 5) | REG_WORK1);          /* strb w16,[x17] */
+	a64_emit(0x39000000 | (a64_addr_base(REG_WORK2, mem, 0) << 10) | (REG_WORK2 << 5) | REG_WORK1);          /* strb w16,[x17,#off] */
 }
 LOWFUNC_A64 raw_sign_extend_32_rr(int d, int s)  { a64_emit(0x93407C00 | (s << 5) | d); }   /* sxtw */
 LOWFUNC_A64 raw_sign_extend_8_rr(int d, int s)   { a64_emit(0x13001C00 | (s << 5) | d); }   /* sxtb */
