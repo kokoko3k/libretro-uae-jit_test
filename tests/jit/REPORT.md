@@ -36,16 +36,37 @@ Linux64 1025->1784, Linux32 780->1195, Win64 1001->1729, Win32 1035->1489, AArch
 * Non-JIT builds are unchanged (`.text` of 176 objects identical to 5dbac2bf). No line inside an
   `#ifdef __LIBRETRO__` block was modified (`guard.py`).
 
-## Open problems (criticalities)
-1. **Alcatraz, x86-64 only (Linux64 and Windows64/wine), JIT on: at about frame 6000 an
-   "Illegal Instruction" requester appears (at $8120A) and the demo stops.** It happens with no input,
-   with `puae_cpu_compatibility` normal/compatible/exact, and also in the pre-port commit a1b46dc, so it
-   is not caused by the AArch64 port. It does NOT happen on x86-32 or AArch64. A fix was reportedly made
-   in an earlier session, but it is not in this repository: still to be applied.
-2. Breathless gains nothing from the JIT on x86 (1.0x-1.07x) and is slower on AArch64 (0.77x);
-   the cause is not yet understood. It stays at its configuration menu (needs keyboard, space/return
-   not enough to start the game in the harness).
+## Open problems (criticalities) - updated 2026-12-10
+1. Alcatraz x86-64 "Illegal Instruction" at about frame 6000: FIXED in 49e2517c (the self-modifying-code
+   check covered only the first word of an instruction, not its extension words / immediates).
+   Screenshots at frames 1000..7000 are identical before/after on x86-64.
+2. Breathless gains nothing from the JIT on x86 (1.0x-1.07x) and is slower on AArch64 (0.77x) under qemu;
+   the cause is not yet understood (the qemu AArch64 numbers turned out to be unreliable, see below).
 3. Lionheart only reaches its options menu with the fire presses used here; Alcatraz goes black after
    the credits when fire is pressed (identical with and without JIT).
-4. Not done: NDK build and run on a real Android device, real Windows (only wine), FPU constants,
-   "x86-64 hosts only" wording of the JIT option, `jni/Android.mk` has no JIT support.
+4. Not done: real Windows (only wine), FPU constants.  `jni/Android.mk` now has the JIT
+   (`ndk-build HAVE_JIT=1`, arm64-v8a and x86_64) and `.github/workflows/android.yml` builds it.
+   The JIT option description in libretro-core.c does not mention any host restriction; the old
+   "x86-64 hosts only" note referred to an earlier wording and needs no change.
+
+## Real hardware results (2026-12-10, default PUAE options, same core with puae_jit on/off)
+Frames per second in the harness (nojit / jit / ratio):
+
+| host | game | nojit | jit | ratio |
+|------|------|-------|-----|-------|
+| x86-64 (GUI) | Jim Power | 486 | 570 | 1.17 |
+| x86-64 (terminal) | Alcatraz | 1182 | 1391 | 1.17 |
+| x86-64 (terminal) | Jim Power | 665 | 746 | 1.12 |
+| x86-64 (terminal) | Alien Breed 3D II | 584 | 976 | 1.67 |
+| Retroid Pocket 5 (Snapdragon 865, Termux) | Jim Power | 285 | 298 | 1.04 |
+| Retroid Pocket 5 (Termux) | Alcatraz | 550 | 660 | 1.20 |
+| Retroid Pocket 5 (Termux) | Alien Breed 3D II | 276 | 481 | 1.74 |
+
+The gains are much larger with a high `puae_cpu_throttle` (master was benchmarked that way):
+the throttle makes the emulated 68k run faster, so CPU emulation, the only part the JIT speeds up,
+dominates the run time.
+
+Note on qemu-user: AArch64 measurements under qemu are not representative.  qemu drops and
+re-translates its own blocks every time the JIT writes to code it has already translated
+(block linking/unlinking on every soft flush), which made the JIT look slower than the interpreter
+there (up to ~10 s of extra start-up cost), while on the real device it is faster.
