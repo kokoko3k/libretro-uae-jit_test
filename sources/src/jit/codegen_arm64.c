@@ -1092,6 +1092,7 @@ static inline void write_jmp_target(uae_u32 *jmpaddr, cpuop_func *a)
 static inline void raw_fp_init(void) { }
 static inline void raw_fp_cleanup_drop(void) { }
 #define A64_NO_FPU() jit_abort("JIT AArch64: native FPU code is not available")
+#define raw_fflags_into_flags(...) A64_NO_FPU()
 #define raw_fmov_rr(...)          A64_NO_FPU()
 #define raw_fmov_rm(...)          A64_NO_FPU()
 #define raw_fmov_mr(...)          A64_NO_FPU()

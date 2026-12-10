@@ -849,6 +849,8 @@ MIDFUNC(3,lea_l_brr,(W4 d, RR4 s, IMM offset))
 	unlock2(s);
 }
 
+MIDFUNC(4,lea_l_rr_indexed,(W4 d, RR4 s, RR4 index, IMM factor));
+
 MIDFUNC(5,lea_l_brr_indexed,(W4 d, RR4 s, RR4 index, IMM factor, IMM offset))
 {
 	if (!offset) {

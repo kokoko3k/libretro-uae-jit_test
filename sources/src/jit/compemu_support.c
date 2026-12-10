@@ -6308,10 +6308,45 @@ static void flush_icache_hard(uae_u32 ptr, int n)
 we simply mark everything as "needs to be checked".
 */
 
+/* The Kickstart ROM cannot change, so translated blocks living in it do
+   not need to be put back under checksum control on every soft flush.
+   They stay active, together with the jumps that lead to them.  A cheap
+   fingerprint of the ROM catches the image being replaced (for instance
+   after a reset with a different Kickstart): then everything is flushed. */
+extern uae_u8 *kickmemory;
+extern uae_u32 kickmem_size;
+static uintptr_t rom_fp_ptr;
+static uae_u32 rom_fp_size, rom_fp_hash;
+
+static int jit_rom_stable(void)
+{
+	uae_u32 i, h = 0;
+	int same;
+
+	if (!kickmemory || !kickmem_size)
+		return 0;
+	for (i = 0; i + 4 <= kickmem_size; i += 2048)
+		h = h * 31 + *(uae_u32 *)(kickmemory + i);
+	same = rom_fp_ptr == (uintptr_t)kickmemory && rom_fp_size == kickmem_size && rom_fp_hash == h;
+	rom_fp_ptr = (uintptr_t)kickmemory;
+	rom_fp_size = kickmem_size;
+	rom_fp_hash = h;
+	return same;
+}
+
+STATIC_INLINE int jit_block_in_rom(blockinfo* bi)
+{
+	uintptr_t p = (uintptr_t)bi->pc_p;
+	return bi->handler && p >= (uintptr_t)kickmemory && p < (uintptr_t)kickmemory + kickmem_size;
+}
+
 void flush_icache(uaecptr ptr, int n)
 {
 	blockinfo* bi;
-	blockinfo* bi2;
+	blockinfo* bi2 = NULL;
+	blockinfo* nxt;
+	blockinfo* rom = NULL;
+	int keep_rom;
 
 	if (currprefs.comp_hardflush) {
 		flush_icache_hard(ptr, n);
@@ -6321,9 +6356,19 @@ void flush_icache(uaecptr ptr, int n)
 	if (!active)
 		return;
 
+	keep_rom = jit_rom_stable();
 	bi=active;
 	while (bi) {
 		uae_u32 cl=cacheline(bi->pc_p);
+		nxt=bi->next;
+		if (keep_rom && jit_block_in_rom(bi)) {
+			/* stays active: take it out of the list for now */
+			remove_from_list(bi);
+			bi->next=rom;
+			rom=bi;
+			bi=nxt;
+			continue;
+		}
 		if (!bi->handler) {
 			/* invalidated block */
 			if (bi==cache_tags[cl+1].bi)
@@ -6337,16 +6382,23 @@ void flush_icache(uaecptr ptr, int n)
 			set_dhtu(bi,bi->direct_pcc);
 		}
 		bi2=bi;
-		bi=bi->next;
+		bi=nxt;
 	}
-	/* bi2 is now the last entry in the active list */
-	bi2->next=dormant;
-	if (dormant)
-		dormant->prev_p=&(bi2->next);
+	if (bi2) {
+		/* bi2 is now the last entry in the active list */
+		bi2->next=dormant;
+		if (dormant)
+			dormant->prev_p=&(bi2->next);
 
-	dormant=active;
-	active->prev_p=&dormant;
+		dormant=active;
+		active->prev_p=&dormant;
+	}
 	active=NULL;
+	while (rom) {
+		nxt=rom->next;
+		add_to_active(rom);
+		rom=nxt;
+	}
 }
 
 
