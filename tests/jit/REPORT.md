@@ -70,3 +70,16 @@ Note on qemu-user: AArch64 measurements under qemu are not representative.  qemu
 re-translates its own blocks every time the JIT writes to code it has already translated
 (block linking/unlinking on every soft flush), which made the JIT look slower than the interpreter
 there (up to ~10 s of extra start-up cost), while on the real device it is faster.
+
+## AArch64: more instructions translated (2026-12-11)
+The AArch64 back end translated only an allow-list of instructions (`a64_native_enabled()`); everything
+else ran in the interpreter, one call per instruction.  Counting those calls in Jim Power (2500 frames)
+showed that about 75% of them were shifts and rotates (ROL.L Dx,Dy, ASL.L #n, LSR/LSL.W #8, ...),
+then JMP, BCLR/BSET, LINK/UNLK/PEA/NOP and MOVEM with displacement.
+Now translated: ASL/ASR/LSL/LSR/ROL/ROR on a data register (immediate or register count, all sizes),
+BCHG/BCLR/BSET, JMP, NEG/NOT, LINK.W/UNLK, PEA, NOP, MULU/MULS, MOVEM.  Interpreter calls in the same
+run fell from ~680000 to ~80000 (top 40 opcodes).  The selftest passes: 36035 opcodes, 573680 cases, 0 failures.
+Known and left as in the x86 JIT: a register shift count of 0 does not leave X/C like the 68k does
+(the selftest keeps count 0 out of the comparison); LSL Dx,Dx is not translated (same register for
+count and data).  Not translated yet: ROXL/ROXR, CMPM, EXG, MOVE to CCR, MULL/DIVU/DIVS, SBCD family,
+privileged instructions (these stay interpreted on purpose).

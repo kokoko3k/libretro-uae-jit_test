@@ -1048,13 +1048,119 @@ LOWFUNC_A64 raw_reg_to_flags(int r)
 	a64_emit(0xD51B4200 | REG_WORK1);                 /* msr nzcv, x16 */
 }
 
-/* bt: carry := bit 'b' of r */
+/* bt: carry := bit 'b' of r; N, Z and V are kept (the rotates test the result first) */
 LOWFUNC_A64 raw_bt_l_ri(int r, int b)
 {
-	a64_ubfx_w(REG_WORK1, r, b, 1);
-	a64_emit(0x53000000 | (1 << 16) | (0 << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl w16,w16,#31 */
-	a64_emit(0x2B000000 | (REG_WORK1 << 16) | (REG_WORK1 << 5) | JIT_A64_ZR);      /* adds wzr,w16,w16 */
+	a64_ubfx_w(REG_WORK2, r, b & 31, 1);
+	a64_emit(0xD53B4200 | REG_WORK1);                                                 /* mrs x16,nzcv */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 29, 1);                                           /* C := bit */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                 /* msr nzcv,x16 */
 }
+
+/* bts/btr/btc: carry := old bit, then set / clear / flip it. The bit index is taken mod 32. */
+static inline void a64_bit_modify(int r, int bitreg, int kind)
+{
+	a64_emit(0x52800020 | REG_WORK2);                                                 /* mov w17,#1 */
+	a64_emit(0x1AC02000 | (bitreg << 16) | (REG_WORK2 << 5) | REG_WORK2);             /* lsl w17,w17,wb */
+	if (kind == 0)
+		a64_emit(0x2A000000 | (REG_WORK2 << 16) | (r << 5) | r);                      /* orr wr,wr,w17 */
+	else if (kind == 1)
+		a64_emit(0x0A200000 | (REG_WORK2 << 16) | (r << 5) | r);                      /* bic wr,wr,w17 */
+	else
+		a64_emit(0x4A000000 | (REG_WORK2 << 16) | (r << 5) | r);                      /* eor wr,wr,w17 */
+}
+LOWFUNC_A64 raw_bts_l_rr(int r, int b) { raw_bt_l_rr(r, b); a64_bit_modify(r, b, 0); }
+LOWFUNC_A64 raw_btr_l_rr(int r, int b) { raw_bt_l_rr(r, b); a64_bit_modify(r, b, 1); }
+LOWFUNC_A64 raw_btc_l_rr(int r, int b) { raw_bt_l_rr(r, b); a64_bit_modify(r, b, 2); }
+static inline void a64_bit_modify_ri(int r, int b, int kind)
+{
+	raw_bt_l_ri(r, b);
+	a64_mov32_imm(REG_WORK2, 1u << (b & 31));
+	a64_emit((kind == 0 ? 0x2A000000 : kind == 1 ? 0x0A200000 : 0x4A000000) | (REG_WORK2 << 16) | (r << 5) | r);
+}
+LOWFUNC_A64 raw_bts_l_ri(int r, int b) { a64_bit_modify_ri(r, b, 0); }
+LOWFUNC_A64 raw_btr_l_ri(int r, int b) { a64_bit_modify_ri(r, b, 1); }
+LOWFUNC_A64 raw_btc_l_ri(int r, int b) { a64_bit_modify_ri(r, b, 2); }
+
+/* ---- shifts and rotates with the count in a register (x86 semantics: the count is
+ * taken mod 32, so a narrow operand shifted by 8..31 gives 0 or the sign). The flags are
+ * not produced: the generated code computes them itself afterwards. ---- */
+static inline void a64_shift_rr(int d, int c, int kind, int bits)
+{
+	static const uae_u32 var[3] = { 0x1AC02000, 0x1AC02400, 0x1AC02800 };   /* lslv, lsrv, asrv */
+	if (bits == 32) {
+		a64_emit(var[kind] | (c << 16) | (d << 5) | d);
+		return;
+	}
+	int src = d;
+	if (kind == 1) {
+		a64_emit(0x53000000 | ((bits - 1) << 10) | (d << 5) | REG_WORK1);          /* zero extend */
+		src = REG_WORK1;
+	} else if (kind == 2) {
+		a64_emit((bits == 8 ? 0x13001C00 : 0x13003C00) | (d << 5) | REG_WORK1);    /* sxtb / sxth */
+		src = REG_WORK1;
+	}
+	a64_emit(var[kind] | (c << 16) | (src << 5) | REG_WORK1);
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);              /* bfxil wd,w16,#0,#bits */
+}
+LOWFUNC_A64 raw_shll_l_rr(int d, int c) { a64_shift_rr(d, c, 0, 32); }
+LOWFUNC_A64 raw_shll_w_rr(int d, int c) { a64_shift_rr(d, c, 0, 16); }
+LOWFUNC_A64 raw_shll_b_rr(int d, int c) { a64_shift_rr(d, c, 0, 8); }
+LOWFUNC_A64 raw_shrl_l_rr(int d, int c) { a64_shift_rr(d, c, 1, 32); }
+LOWFUNC_A64 raw_shrl_w_rr(int d, int c) { a64_shift_rr(d, c, 1, 16); }
+LOWFUNC_A64 raw_shrl_b_rr(int d, int c) { a64_shift_rr(d, c, 1, 8); }
+LOWFUNC_A64 raw_shra_l_rr(int d, int c) { a64_shift_rr(d, c, 2, 32); }
+LOWFUNC_A64 raw_shra_w_rr(int d, int c) { a64_shift_rr(d, c, 2, 16); }
+LOWFUNC_A64 raw_shra_b_rr(int d, int c) { a64_shift_rr(d, c, 2, 8); }
+
+/* rotate right by the low bits of register c (mod the operand width); narrow operands are
+ * replicated over the 32 bits first, so that a 32 bit rotate gives the narrow result */
+static inline void a64_ror_core(int d, int c, int bits)
+{
+	if (bits == 32) {
+		a64_emit(0x1AC02C00 | (c << 16) | (d << 5) | d);                           /* ror wd,wd,wc */
+		return;
+	}
+	a64_emit(0x53000000 | ((bits - 1) << 10) | (d << 5) | REG_WORK1);              /* zero extend */
+	a64_emit(0x2A000000 | (REG_WORK1 << 16) | (bits << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* orr w16,w16,w16,lsl #bits */
+	if (bits == 8)
+		a64_emit(0x2A000000 | (REG_WORK1 << 16) | (16 << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* ... lsl #16 */
+	a64_emit(0x1AC02C00 | (c << 16) | (REG_WORK1 << 5) | REG_WORK1);               /* ror w16,w16,wc */
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);              /* bfxil wd,w16,#0,#bits */
+}
+static inline void a64_rol_core(int d, int c, int bits)
+{
+	a64_emit(0x4B0003E0 | (c << 16) | REG_WORK2);                                  /* neg w17,wc */
+	a64_ror_core(d, REG_WORK2, bits);
+}
+LOWFUNC_A64 raw_ror_l_rr(int d, int c) { a64_ror_core(d, c, 32); }
+LOWFUNC_A64 raw_ror_w_rr(int d, int c) { a64_ror_core(d, c, 16); }
+LOWFUNC_A64 raw_ror_b_rr(int d, int c) { a64_ror_core(d, c, 8); }
+LOWFUNC_A64 raw_rol_l_rr(int d, int c) { a64_rol_core(d, c, 32); }
+LOWFUNC_A64 raw_rol_w_rr(int d, int c) { a64_rol_core(d, c, 16); }
+LOWFUNC_A64 raw_rol_b_rr(int d, int c) { a64_rol_core(d, c, 8); }
+static inline void a64_rot_ri(int d, uae_u32 i, int left, int bits)
+{
+	if (!(i & (bits - 1)))
+		return;
+	a64_mov32_imm(REG_WORK2, left ? (0u - i) & 31 : i & 31);
+	a64_ror_core(d, REG_WORK2, bits);
+}
+LOWFUNC_A64 raw_rol_b_ri(int d, uae_u32 i) { a64_rot_ri(d, i, 1, 8); }
+LOWFUNC_A64 raw_rol_w_ri(int d, uae_u32 i) { a64_rot_ri(d, i, 1, 16); }
+LOWFUNC_A64 raw_ror_b_ri(int d, uae_u32 i) { a64_rot_ri(d, i, 0, 8); }
+LOWFUNC_A64 raw_ror_w_ri(int d, uae_u32 i) { a64_rot_ri(d, i, 0, 16); }
+LOWFUNC_A64 raw_ror_l_ri(int d, uae_u32 i) { a64_rot_ri(d, i, 0, 32); }
+
+LOWFUNC_A64 raw_test_l_ri(int d, uae_u32 i)
+{
+	a64_mov32_imm(REG_WORK2, i);
+	a64_emit(0x6A00001F | (REG_WORK2 << 16) | (d << 5));                         /* tst wd,w17 */
+}
+
+/* 32 x 32 -> low 32 bits (MULU.W / MULS.W: the operands are extended before); no flags */
+LOWFUNC_A64 raw_imul_32_32(int d, int s) { a64_emit(0x1B007C00 | (s << 16) | (d << 5) | d); }   /* mul wd,wd,ws */
+LOWFUNC_A64 raw_mul_32_32(int d, int s)  { a64_emit(0x1B007C00 | (s << 16) | (d << 5) | d); }
 
 static inline void raw_load_flagreg(uae_u32 target)
 {

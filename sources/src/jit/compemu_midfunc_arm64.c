@@ -16,9 +16,12 @@
 
 /* these are plain state management and never emit code on their own */
 
-MIDFUNC(0,bt_l_ri,(RR4 r, IMM i))
+MIDFUNC(2,bt_l_ri,(RR4 r, IMM i))
 {
-	A64_NOT_IMPL(bt_l_ri);
+	CLOBBER_BT;
+	r=readreg(r,4);
+	raw_bt_l_ri(r,i);
+	unlock2(r);
 }
 
 MIDFUNC(2,bt_l_rr,(RR4 r, RR4 b)) /* This is defined as only affecting C */
@@ -31,34 +34,58 @@ MIDFUNC(2,bt_l_rr,(RR4 r, RR4 b)) /* This is defined as only affecting C */
 	unlock2(b);
 }
 
-MIDFUNC(0,btc_l_ri,(RW4 r, IMM i))
+MIDFUNC(2,btc_l_ri,(RW4 r, IMM i))
 {
-	A64_NOT_IMPL(btc_l_ri);
+	CLOBBER_BT;
+	r=rmw(r,4,4);
+	raw_btc_l_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,btc_l_rr,(RW4 r, RR4 b))
+MIDFUNC(2,btc_l_rr,(RW4 r, RR4 b))
 {
-	A64_NOT_IMPL(btc_l_rr);
+	CLOBBER_BT;
+	b=readreg(b,4);
+	r=rmw(r,4,4);
+	raw_btc_l_rr(r,b);
+	unlock2(r);
+	unlock2(b);
 }
 
-MIDFUNC(0,bts_l_ri,(RW4 r, IMM i))
+MIDFUNC(2,bts_l_ri,(RW4 r, IMM i))
 {
-	A64_NOT_IMPL(bts_l_ri);
+	CLOBBER_BT;
+	r=rmw(r,4,4);
+	raw_bts_l_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,bts_l_rr,(RW4 r, RR4 b))
+MIDFUNC(2,bts_l_rr,(RW4 r, RR4 b))
 {
-	A64_NOT_IMPL(bts_l_rr);
+	CLOBBER_BT;
+	b=readreg(b,4);
+	r=rmw(r,4,4);
+	raw_bts_l_rr(r,b);
+	unlock2(r);
+	unlock2(b);
 }
 
-MIDFUNC(0,btr_l_ri,(RW4 r, IMM i))
+MIDFUNC(2,btr_l_ri,(RW4 r, IMM i))
 {
-	A64_NOT_IMPL(btr_l_ri);
+	CLOBBER_BT;
+	r=rmw(r,4,4);
+	raw_btr_l_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,btr_l_rr,(RW4 r, RR4 b))
+MIDFUNC(2,btr_l_rr,(RW4 r, RR4 b))
 {
-	A64_NOT_IMPL(btr_l_rr);
+	CLOBBER_BT;
+	b=readreg(b,4);
+	r=rmw(r,4,4);
+	raw_btr_l_rr(r,b);
+	unlock2(r);
+	unlock2(b);
 }
 
 MIDFUNC(2,mov_l_rm,(W4 d, MEMADDR s))
@@ -97,14 +124,24 @@ MIDFUNC(2,mov_b_mi,(MEMADDR d, IMM s))
 	raw_mov_b_mi(d,s) ;
 }
 
-MIDFUNC(0,rol_b_ri,(RW1 r, IMM i))
+MIDFUNC(2,rol_b_ri,(RW1 r, IMM i))
 {
-	A64_NOT_IMPL(rol_b_ri);
+	if (!i && !needflags)
+		return;
+	CLOBBER_ROL;
+	r=rmw(r,1,1);
+	raw_rol_b_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,rol_w_ri,(RW2 r, IMM i))
+MIDFUNC(2,rol_w_ri,(RW2 r, IMM i))
 {
-	A64_NOT_IMPL(rol_w_ri);
+	if (!i && !needflags)
+		return;
+	CLOBBER_ROL;
+	r=rmw(r,2,2);
+	raw_rol_w_ri(r,i);
+	unlock2(r);
 }
 
 MIDFUNC(2,rol_l_ri,(RW4 r, IMM i))
@@ -117,94 +154,184 @@ MIDFUNC(2,rol_l_ri,(RW4 r, IMM i))
 	unlock2(r);
 }
 
-MIDFUNC(0,rol_l_rr,(RW4 d, RR1 r))
+MIDFUNC(2,rol_l_rr,(RW4 d, RR1 r))
 {
-	A64_NOT_IMPL(rol_l_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,4,4);
+	raw_rol_l_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,rol_w_rr,(RW2 d, RR1 r))
+MIDFUNC(2,rol_w_rr,(RW2 d, RR1 r))
 {
-	A64_NOT_IMPL(rol_w_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,2,2);
+	raw_rol_w_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,rol_b_rr,(RW1 d, RR1 r))
+MIDFUNC(2,rol_b_rr,(RW1 d, RR1 r))
 {
-	A64_NOT_IMPL(rol_b_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,1,1);
+	raw_rol_b_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shll_l_rr,(RW4 d, RR1 r))
+MIDFUNC(2,shll_l_rr,(RW4 d, RR1 r))
 {
-	A64_NOT_IMPL(shll_l_rr);
+	CLOBBER_SHLL;
+	r=readreg(r,1);
+	d=rmw(d,4,4);
+	raw_shll_l_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shll_w_rr,(RW2 d, RR1 r))
+MIDFUNC(2,shll_w_rr,(RW2 d, RR1 r))
 {
-	A64_NOT_IMPL(shll_w_rr);
+	CLOBBER_SHLL;
+	r=readreg(r,1);
+	d=rmw(d,2,2);
+	raw_shll_w_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shll_b_rr,(RW1 d, RR1 r))
+MIDFUNC(2,shll_b_rr,(RW1 d, RR1 r))
 {
-	A64_NOT_IMPL(shll_b_rr);
+	CLOBBER_SHLL;
+	r=readreg(r,1);
+	d=rmw(d,1,1);
+	raw_shll_b_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,ror_b_ri,(RR1 r, IMM i))
+MIDFUNC(2,ror_b_ri,(RR1 r, IMM i))
 {
-	A64_NOT_IMPL(ror_b_ri);
+	if (!i && !needflags)
+		return;
+	CLOBBER_ROL;
+	r=rmw(r,1,1);
+	raw_ror_b_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,ror_w_ri,(RR2 r, IMM i))
+MIDFUNC(2,ror_w_ri,(RR2 r, IMM i))
 {
-	A64_NOT_IMPL(ror_w_ri);
+	if (!i && !needflags)
+		return;
+	CLOBBER_ROL;
+	r=rmw(r,2,2);
+	raw_ror_w_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,ror_l_ri,(RR4 r, IMM i))
+MIDFUNC(2,ror_l_ri,(RR4 r, IMM i))
 {
-	A64_NOT_IMPL(ror_l_ri);
+	if (!i && !needflags)
+		return;
+	CLOBBER_ROL;
+	r=rmw(r,4,4);
+	raw_ror_l_ri(r,i);
+	unlock2(r);
 }
 
-MIDFUNC(0,ror_l_rr,(RR4 d, RR1 r))
+MIDFUNC(2,ror_l_rr,(RR4 d, RR1 r))
 {
-	A64_NOT_IMPL(ror_l_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,4,4);
+	raw_ror_l_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,ror_w_rr,(RR2 d, RR1 r))
+MIDFUNC(2,ror_w_rr,(RR2 d, RR1 r))
 {
-	A64_NOT_IMPL(ror_w_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,2,2);
+	raw_ror_w_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,ror_b_rr,(RR1 d, RR1 r))
+MIDFUNC(2,ror_b_rr,(RR1 d, RR1 r))
 {
-	A64_NOT_IMPL(ror_b_rr);
+	CLOBBER_ROL;
+	r=readreg(r,1);
+	d=rmw(d,1,1);
+	raw_ror_b_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shrl_l_rr,(RW4 d, RR1 r))
+MIDFUNC(2,shrl_l_rr,(RW4 d, RR1 r))
 {
-	A64_NOT_IMPL(shrl_l_rr);
+	CLOBBER_SHRL;
+	r=readreg(r,1);
+	d=rmw(d,4,4);
+	raw_shrl_l_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shrl_w_rr,(RW2 d, RR1 r))
+MIDFUNC(2,shrl_w_rr,(RW2 d, RR1 r))
 {
-	A64_NOT_IMPL(shrl_w_rr);
+	CLOBBER_SHRL;
+	r=readreg(r,1);
+	d=rmw(d,2,2);
+	raw_shrl_w_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shrl_b_rr,(RW1 d, RR1 r))
+MIDFUNC(2,shrl_b_rr,(RW1 d, RR1 r))
 {
-	A64_NOT_IMPL(shrl_b_rr);
+	CLOBBER_SHRL;
+	r=readreg(r,1);
+	d=rmw(d,1,1);
+	raw_shrl_b_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shra_l_rr,(RW4 d, RR1 r))
+MIDFUNC(2,shra_l_rr,(RW4 d, RR1 r))
 {
-	A64_NOT_IMPL(shra_l_rr);
+	CLOBBER_SHRA;
+	r=readreg(r,1);
+	d=rmw(d,4,4);
+	raw_shra_l_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shra_w_rr,(RW2 d, RR1 r))
+MIDFUNC(2,shra_w_rr,(RW2 d, RR1 r))
 {
-	A64_NOT_IMPL(shra_w_rr);
+	CLOBBER_SHRA;
+	r=readreg(r,1);
+	d=rmw(d,2,2);
+	raw_shra_w_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
-MIDFUNC(0,shra_b_rr,(RW1 d, RR1 r))
+MIDFUNC(2,shra_b_rr,(RW1 d, RR1 r))
 {
-	A64_NOT_IMPL(shra_b_rr);
+	CLOBBER_SHRA;
+	r=readreg(r,1);
+	d=rmw(d,1,1);
+	raw_shra_b_rr(d,r);
+	unlock2(r);
+	unlock2(d);
 }
 
 MIDFUNC(2,shll_l_ri,(RW4 r, IMM i))
@@ -544,14 +671,22 @@ MIDFUNC(2,simulate_bsf,(W4 tmp, RW4 s))
 	unlock2(s);
 }
 
-MIDFUNC(0,imul_32_32,(RW4 d, RR4 s))
+MIDFUNC(2,imul_32_32,(RW4 d, RR4 s))
 {
-	A64_NOT_IMPL(imul_32_32);
+	d=rmw(d,4,4);
+	s=readreg(s,4);
+	raw_imul_32_32(d,s);
+	unlock2(d);
+	unlock2(s);
 }
 
-MIDFUNC(0,mul_32_32,(RW4 d, RR4 s))
+MIDFUNC(2,mul_32_32,(RW4 d, RR4 s))
 {
-	A64_NOT_IMPL(mul_32_32);
+	d=rmw(d,4,4);
+	s=readreg(s,4);
+	raw_mul_32_32(d,s);
+	unlock2(d);
+	unlock2(s);
 }
 
 MIDFUNC(2,mov_b_rr,(W1 d, RR1 s))
@@ -1089,9 +1224,12 @@ MIDFUNC(0,add_b_mi,(MEMADDR d, IMM s))
 	A64_NOT_IMPL(add_b_mi);
 }
 
-MIDFUNC(0,test_l_ri,(RR4 d, IMM i))
+MIDFUNC(2,test_l_ri,(RR4 d, IMM i))
 {
-	A64_NOT_IMPL(test_l_ri);
+	CLOBBER_TEST;
+	d=readreg(d,4);
+	raw_test_l_ri(d,i);
+	unlock2(d);
 }
 
 MIDFUNC(2,test_l_rr,(RR4 d, RR4 s))

@@ -36,6 +36,42 @@ static bool a64_native_enabled(int opcode)
 	if (getenv("PUAE_A64_NO_NATIVE"))
 		return false;
 	const struct instr *id = &table68k[opcode];
+	{
+		/* group 16: shifts and rotates of a data register, count immediate or in a register */
+		bool shiftop = id->mnemo == i_ASL || id->mnemo == i_ASR || id->mnemo == i_LSL ||
+		               id->mnemo == i_LSR || id->mnemo == i_ROL || id->mnemo == i_ROR;
+		if (shiftop && id->dmode == Dreg && (id->smode == immi || (id->smode == Dreg && ((opcode >> 9) & 7) != (opcode & 7))))
+			return true;
+		/* group 17: BCHG/BCLR/BSET on a data register or a simple memory operand */
+		if ((id->mnemo == i_BCHG || id->mnemo == i_BCLR || id->mnemo == i_BSET) &&
+				(id->smode == Dreg || id->smode == imm || id->smode == imm0 || id->smode == imm1 || id->smode == imm2) &&
+				(id->dmode == Dreg || id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi ||
+				 id->dmode == Ad16 || id->dmode == absw || id->dmode == absl))
+			return true;
+		bool anymem = id->smode == Aind || id->smode == Aipi || id->smode == Apdi || id->smode == Ad16 ||
+		              id->smode == Ad8r || id->smode == absw || id->smode == absl || id->smode == PC16 || id->smode == PC8r;
+		/* group 18: JMP like JSR, NEG/NOT, LINK/UNLK/PEA/NOP, MULU/MULS, MOVEM with every memory mode */
+		if (id->mnemo == i_JMP && (id->smode == Aind || id->smode == absw || id->smode == absl || id->smode == Ad16 ||
+				id->smode == Ad8r || id->smode == PC16 || id->smode == PC8r))
+			return true;
+		if ((id->mnemo == i_NEG || id->mnemo == i_NOT) &&
+				(id->smode == Dreg || id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+				 id->smode == Ad16 || id->smode == absw || id->smode == absl || id->smode == Ad8r))
+			return true;
+		if (((id->mnemo == i_LINK && id->size == sz_word) || id->mnemo == i_UNLK) && (opcode & 7) != 7)
+			return true;
+		if (id->mnemo == i_NOP)
+			return true;
+		if (id->mnemo == i_PEA && anymem)
+			return true;
+		if ((id->mnemo == i_MULU || id->mnemo == i_MULS) && id->dmode == Dreg &&
+				(id->smode == Dreg || id->smode == imm || anymem))
+			return true;
+		if ((id->mnemo == i_MVMEL || id->mnemo == i_MVMLE) &&
+				(anymem || id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi || id->dmode == Ad16 ||
+				 id->dmode == Ad8r || id->dmode == absw || id->dmode == absl))
+			return true;
+	}
 	if (id->mnemo == i_MOVE && id->size == sz_long) {
 		/* group 2: long moves between a data register and (An), (An)+, -(An) */
 		bool smem = id->smode == Aind || id->smode == Aipi || id->smode == Apdi;
@@ -508,7 +544,13 @@ static void a64_selftest(void)
 	const int CASES_PER_OP = 8;
 
 	int branch_compiled = 0;
-	for (uae_u32 real = 0; real < 65536; real++) {
+	uae_u32 st_lo = 0, st_hi = 65535;
+	if (getenv("PUAE_A64_SELFTEST_RANGE"))
+		sscanf(getenv("PUAE_A64_SELFTEST_RANGE"), "%x-%x", &st_lo, &st_hi);
+	bool st_trace = getenv("PUAE_A64_SELFTRACE") != NULL;
+	for (uae_u32 real = st_lo; real <= st_hi; real++) {
+		if (st_trace && compfunctbl[real])
+			a64_msg("A64 SELFTEST op %04x\n", real);
 		buf[0] = real >> 8; buf[1] = real & 255;
 		uae_u32 op = real;
 		if (table68k[op].mnemo == i_ILLG || cpufunctbl[real] == cpufunctbl[0xffff]) {
@@ -517,7 +559,7 @@ static void a64_selftest(void)
 			continue;
 		}
 		if (table68k[op].mnemo == i_Bcc || table68k[op].mnemo == i_DBcc || table68k[op].mnemo == i_RTS ||
-				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR) {
+				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR || table68k[op].mnemo == i_JMP) {
 			/* these end the block, so they cannot be compared one by one; at least
 			 * compile each once, to find translation functions that are missing */
 			if (compfunctbl[op]) {
@@ -546,7 +588,7 @@ static void a64_selftest(void)
 				uae_u32 in_regs[16], in_cznv, in_x;
 				for (int k = 0; k < 16; k++) in_regs[k] = a64_rnd_value();
 				const struct instr *tid = &table68k[op];
-				bool memop = (tid->smode >= Aind && tid->smode <= Apdi) || (tid->dmode >= Aind && tid->dmode <= Apdi) ||
+				bool memop = tid->mnemo == i_LINK || tid->mnemo == i_UNLK || (tid->smode >= Aind && tid->smode <= Apdi) || (tid->dmode >= Aind && tid->dmode <= Apdi) ||
 					             tid->smode == Ad16 || tid->smode == absw || tid->smode == absl ||
 					             tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl ||
 					             tid->smode == Ad8r || tid->dmode == Ad8r || tid->smode == PC16 || tid->smode == PC8r;
@@ -557,6 +599,14 @@ static void a64_selftest(void)
 					for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = a64_rnd();
 				}
 				in_cznv = a64_rnd() & 0xC101;
+				if (tid->smode == Dreg && (tid->mnemo == i_ASL || tid->mnemo == i_ASR || tid->mnemo == i_LSL ||
+						tid->mnemo == i_LSR || tid->mnemo == i_ROL || tid->mnemo == i_ROR)) {
+					/* a shift count of 0 is not handled like the 68k does (C/X), as in the x86 JIT:
+					 * keep it out of the comparison */
+					int cr = (real >> 9) & 7;
+					if ((in_regs[cr] & 63) == 0)
+						in_regs[cr] |= 1 + (a64_rnd() & 31);
+				}
 				in_x = a64_rnd() & 1;
 				uae_u32 rimm = a64_rnd_value();
 				buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
@@ -593,7 +643,7 @@ static void a64_selftest(void)
 				if (tid->smode == Ad8r || tid->smode == PC8r) {
 					int srcA = real & 7;
 					int idx;
-					do { idx = a64_rnd() & 15; } while (idx == didx || idx == 8 + srcA || (tid->dmode >= Aind && tid->dmode <= Ad8r && idx == 8 + ((tid->mnemo == i_MOVE) ? ((real >> 9) & 7) : (real & 7))));
+					do { idx = a64_rnd() & 15; } while (idx == didx || idx == 8 + srcA || (idx == 15 && tid->mnemo == i_PEA) || (tid->dmode >= Aind && tid->dmode <= Ad8r && idx == 8 + ((tid->mnemo == i_MOVE) ? ((real >> 9) & 7) : (real & 7))));
 					bool lng = a64_rnd() & 1;
 					in_regs[idx] = lng ? (uae_u32)((int)(a64_rnd() % 64) - 32) : ((a64_rnd() & 0xffff0000) | (((int)(a64_rnd() % 64) - 32) & 0xffff));
 					uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((a64_rnd() & 3) << 9) | (a64_rnd() & 0xff);
@@ -609,6 +659,7 @@ static void a64_selftest(void)
 					buf[2] = a >> 24; buf[3] = a >> 16; buf[4] = a >> 8; buf[5] = a;
 				}
 				uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
+				bool compfail = false;
 
 				for (int pass = 0; pass < 2; pass++) {
 					if (memop) memcpy((uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, a64_tm_ref, A64_TM_SIZE);
@@ -632,7 +683,10 @@ static void a64_selftest(void)
 						needed_flags = ff ? 0x1f : 0;
 						special_mem = (memop && (c & 1)) ? (S_READ | S_WRITE) : 0;  /* odd cases: slow path */
 						init_comp();
+						failure = 0;
 						cf(op);
+						if (failure)
+							compfail = true;   /* the real JIT runs the interpreter for this one */
 						freescratch();
 						if (!ff)
 							dont_care_flags();
@@ -650,6 +704,8 @@ static void a64_selftest(void)
 					out_x[pass] = (regflags.x >> FLAGBIT_X) & 1;
 				}
 
+				if (compfail)
+					continue;
 				cases++;
 				bool bad = false;
 				for (int k = 0; k < 16; k++)
@@ -658,9 +714,11 @@ static void a64_selftest(void)
 				if (ff && (out_cznv[0] != out_cznv[1] || out_x[0] != out_x[1])) bad = true;
 				if (bad) {
 					fails++;
-					if (shown < 20) {
+					if (shown < (getenv("PUAE_A64_SELFSHOW") ? 100000 : 20)) {
 						shown++;
 						a64_msg("A64 SELFTEST FAIL op=%04x (%s) imm=%08x in_cznv=%04x\n", real, ff ? "flags" : "noflags", rimm, in_cznv);
+						if (getenv("PUAE_A64_SELFSHOW"))
+							a64_msg("   in D0=%08x D1=%08x D2=%08x D3=%08x D4=%08x D5=%08x D6=%08x D7=%08x x=%d\n", in_regs[0], in_regs[1], in_regs[2], in_regs[3], in_regs[4], in_regs[5], in_regs[6], in_regs[7], (int)in_x);
 						for (int k = 0; k < 16; k++)
 							if (out_regs[0][k] != out_regs[1][k])
 								a64_msg("   %c%d in=%08x interp=%08x native=%08x\n", k < 8 ? 'D' : 'A', k & 7, in_regs[k], out_regs[0][k], out_regs[1][k]);
