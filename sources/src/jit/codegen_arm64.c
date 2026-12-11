@@ -398,13 +398,51 @@ LOWFUNC_A64 raw_bt_l_rr(int r, int b)
 	a64_emit(0x53000000 | (1 << 16) | (0 << 10) | (REG_WORK1 << 5) | REG_WORK1);      /* lsl w16,w16,#31 */
 	a64_emit(0x2B000000 | (REG_WORK1 << 16) | (REG_WORK1 << 5) | JIT_A64_ZR);         /* adds wzr,w16,w16 */
 }
-/* d = d - s - carry (carry has the x86 meaning here) */
+static inline void a64_flip_carry(void);
+/* d = d - s - carry (carry has the x86 meaning here).
+ * With d == s this is the "sbb r,r" idiom (0 or -1 from the carry) and the flags are not needed.
+ * Otherwise (SUBX, NEGX) the flags are produced like the x86 sbb does: C = borrow, V, N, Z. */
 LOWFUNC_A64 raw_sbb_l(int d, int s)
 {
-	a64_emit(0x1A9F07E0 | (NATIVE_CC_CC << 12) | REG_WORK1);                          /* cset w16, cs */
-	a64_emit(0x4B000000 | (s << 16) | (d << 5) | d);                                  /* sub wd,wd,ws */
-	a64_emit(0x4B000000 | (REG_WORK1 << 16) | (d << 5) | d);                          /* sub wd,wd,w16 */
+	if (d == s) {
+		a64_emit(0x1A9F07E0 | (NATIVE_CC_CC << 12) | REG_WORK1);                      /* cset w16, cs */
+		a64_emit(0x4B000000 | (s << 16) | (d << 5) | d);                              /* sub wd,wd,ws */
+		a64_emit(0x4B000000 | (REG_WORK1 << 16) | (d << 5) | d);                      /* sub wd,wd,w16 */
+		return;
+	}
+	a64_emit(0xD53B4200 | REG_WORK1);                                                 /* mrs x16,nzcv */
+	a64_emit(0x52000000 | (3 << 16) | (REG_WORK1 << 5) | REG_WORK1);                  /* eor w16,w16,#0x20000000: x86 carry -> arm carry (not borrow) */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                 /* msr nzcv,x16 */
+	a64_emit(0x7A000000 | (s << 16) | (d << 5) | d);                                  /* sbcs wd,wd,ws */
+	a64_flip_carry();
 }
+/* 8/16 bit: like a64_adcn, with the subtraction */
+static inline void a64_sbbn(int d, int s, int bits)
+{
+	int sh = 32 - bits;
+	a64_emit(0xF81F0FEF);                                                     /* str x15,[sp,#-16]! */
+	a64_emit(0x1A9F07E0 | (NATIVE_CC_CC << 12) | 15);                         /* cset w15,cs   (borrow in) */
+	a64_emit(0x53000000 | ((bits - 1) << 10) | (d << 5) | REG_WORK1);         /* ubfx w16,wd,#0,#bits */
+	a64_emit(0x53000000 | ((bits - 1) << 10) | (s << 5) | REG_WORK2);         /* ubfx w17,ws,#0,#bits */
+	a64_emit(0x4B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);  /* sub w16,w16,w17 */
+	a64_emit(0x4B000000 | (15 << 16) | (REG_WORK1 << 5) | REG_WORK1);         /* sub w16,w16,w15  -> r */
+	a64_emit(0x4A000000 | (s << 16) | (d << 5) | REG_WORK2);                  /* eor w17,wd,ws */
+	a64_emit(0x4A000000 | (REG_WORK1 << 16) | (d << 5) | 15);                 /* eor w15,wd,w16 */
+	a64_emit(0x0A000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);         /* and w17,w17,w15 */
+	a64_emit(0x53000000 | (bits - 1) << 16 | (31 << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* lsr w17,w17,#(bits-1) -> V in bit 0 */
+	a64_emit(0x53000000 | (bits << 16) | (bits << 10) | (REG_WORK1 << 5) | 15);            /* ubfx w15,w16,#bits,#1 -> C (borrow) */
+	a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK1 << 5) | d);         /* bfxil wd,w16,#0,#bits */
+	a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl w16,w16,#sh */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));              /* tst w16,w16 */
+	a64_emit(0xD53B4200 | REG_WORK1);                                         /* mrs x16,nzcv */
+	a64_bfi_x(REG_WORK1, 15, 29, 1);                                          /* C */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 28, 1);                                   /* V */
+	a64_emit(0xD51B4200 | REG_WORK1);                                         /* msr nzcv,x16 */
+	a64_emit(0xF84107EF);                                                     /* ldr x15,[sp],#16 */
+	(void)sh;
+}
+LOWFUNC_A64 raw_sbb_w(int d, int s) { a64_sbbn(d, s, 16); }
+LOWFUNC_A64 raw_sbb_b(int d, int s) { a64_sbbn(d, s, 8); }
 /* Z := (s == 0), the other flags are kept */
 LOWFUNC_A64 raw_flags_set_zero(int s, int tmp)
 {

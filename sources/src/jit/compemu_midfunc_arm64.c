@@ -1558,14 +1558,26 @@ MIDFUNC(2,sbb_l,(RW4 d, RR4 s))
 	unlock2(s);
 }
 
-MIDFUNC(0,sbb_w,(RW2 d, RR2 s))
+MIDFUNC(2,sbb_w,(RW2 d, RR2 s))
 {
-	A64_NOT_IMPL(sbb_w);
+	CLOBBER_SBB;
+	s=readreg(s,2);
+	d=rmw(d,2,2);
+
+	raw_sbb_w(d,s);
+	unlock2(d);
+	unlock2(s);
 }
 
-MIDFUNC(0,sbb_b,(RW1 d, RR1 s))
+MIDFUNC(2,sbb_b,(RW1 d, RR1 s))
 {
-	A64_NOT_IMPL(sbb_b);
+	CLOBBER_SBB;
+	s=readreg(s,1);
+	d=rmw(d,1,1);
+
+	raw_sbb_b(d,s);
+	unlock2(d);
+	unlock2(s);
 }
 
 MIDFUNC(2,sub_l,(RW4 d, RR4 s))

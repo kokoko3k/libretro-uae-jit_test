@@ -35,6 +35,8 @@ static bool a64_native_enabled(int opcode)
 {
 	if (getenv("PUAE_A64_NO_NATIVE"))
 		return false;
+	if (getenv("PUAE_A64_ALL"))      /* test aid: translate everything the generic JIT can */
+		return true;
 	const struct instr *id = &table68k[opcode];
 	{
 		/* group 16: shifts and rotates of a data register, count immediate or in a register */
@@ -62,6 +64,22 @@ static bool a64_native_enabled(int opcode)
 			return true;
 		if (id->mnemo == i_NOP)
 			return true;
+		/* group 19: the rest of the integer instructions the generic JIT can translate */
+		/* SUBX Dn,Dn: source and destination are the same host register, the borrow sequence needs two */
+		if (id->mnemo == i_SUBX && id->smode == Dreg && ((opcode >> 9) & 7) == (opcode & 7))
+			return false;
+		switch (id->mnemo) {
+		case i_Scc: case i_NEGX: case i_SUBX: case i_ADDX: case i_CMPM: case i_EXG:
+		case i_BTST: case i_BCHG: case i_BCLR: case i_BSET: case i_TST: case i_CMP:
+		case i_MVMEL: case i_MVMLE: case i_RTD:
+			return true;
+		case i_MOVE:
+			if (id->smode == Areg && id->dmode == Dreg)
+				return true;
+			break;
+		default:
+			break;
+		}
 		if (id->mnemo == i_PEA && anymem)
 			return true;
 		if ((id->mnemo == i_MULU || id->mnemo == i_MULS) && id->dmode == Dreg &&
@@ -525,6 +543,16 @@ static void a64_probe(void)
 	munmap(code, 65536);
 	if (getenv("PUAE_A64_PROBE"))
 		a64_msg("A64 PROBE: %d opcodes translate, %d dropped\n", ok, dropped);
+	if (getenv("PUAE_A64_LIST")) {
+		for (uae_u32 op = 0; op < 65536; op++) {
+			if (!compfunctbl[op])
+				continue;
+			const char *nm = "?";
+			for (int f = 0; lookuptab[f].name[0]; f++)
+				if (lookuptab[f].mnemo == table68k[op].mnemo) { nm = lookuptab[f].name; break; }
+			a64_msg("A64 OP %04x %s %d %d %d\n", op, nm, (int)table68k[op].size, (int)table68k[op].smode, (int)table68k[op].dmode);
+		}
+	}
 }
 
 static void a64_selftest(void)
@@ -559,7 +587,7 @@ static void a64_selftest(void)
 			continue;
 		}
 		if (table68k[op].mnemo == i_Bcc || table68k[op].mnemo == i_DBcc || table68k[op].mnemo == i_RTS ||
-				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR || table68k[op].mnemo == i_JMP) {
+				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR || table68k[op].mnemo == i_JMP || table68k[op].mnemo == i_RTD) {
 			/* these end the block, so they cannot be compared one by one; at least
 			 * compile each once, to find translation functions that are missing */
 			if (compfunctbl[op]) {
@@ -591,7 +619,7 @@ static void a64_selftest(void)
 				bool memop = tid->mnemo == i_LINK || tid->mnemo == i_UNLK || (tid->smode >= Aind && tid->smode <= Apdi) || (tid->dmode >= Aind && tid->dmode <= Apdi) ||
 					             tid->smode == Ad16 || tid->smode == absw || tid->smode == absl ||
 					             tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl ||
-					             tid->smode == Ad8r || tid->dmode == Ad8r || tid->smode == PC16 || tid->smode == PC8r;
+					             tid->smode == Ad8r || tid->dmode == Ad8r || tid->smode == PC16 || tid->smode == PC8r || tid->dmode == PC16 || tid->dmode == PC8r;
 				if (memop) {
 					/* address registers point into chip RAM (aligned, with room around) */
 					for (int k = 8; k < 16; k++)
@@ -612,12 +640,12 @@ static void a64_selftest(void)
 				buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
 				/* extension words that hold an address / displacement must point into the test memory */
 				int didx = -1;
-				if (tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl || tid->dmode == Ad8r) {
+				if (tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl || tid->dmode == Ad8r || tid->dmode == PC16 || tid->dmode == PC8r) {
 					int off = 2;
 					if (tid->smode == imm) off += (tid->size == sz_long) ? 4 : 2;
 					else if (tid->smode == imm0 || tid->smode == imm1 || tid->smode == Ad16 || tid->smode == absw || tid->smode == Ad8r || tid->smode == PC16 || tid->smode == PC8r) off += 2;
 					else if (tid->smode == imm2 || tid->smode == absl) off += 4;
-					if (tid->dmode == Ad8r) {
+					if (tid->dmode == Ad8r || tid->dmode == PC8r) {
 						/* brief extension word: index register other than the base registers, small value */
 						int baseA = (tid->mnemo == i_MOVE) ? ((real >> 9) & 7) : (real & 7);
 						int srcA = real & 7;
@@ -629,7 +657,7 @@ static void a64_selftest(void)
 						uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((a64_rnd() & 3) << 9) | (a64_rnd() & 0xff);
 						buf[off] = ext >> 8; buf[off + 1] = ext;
 					} else
-					if (tid->dmode == Ad16) {
+					if (tid->dmode == Ad16 || tid->dmode == PC16) {
 						uae_u32 d = ((a64_rnd() % 0x200) - 0x100) & ~1u;
 						buf[off] = d >> 8; buf[off + 1] = d;
 					} else if (tid->dmode == absw) {
