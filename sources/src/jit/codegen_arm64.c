@@ -635,6 +635,341 @@ LOWFUNC_A64 raw_zero_extend_16_rr(int d, int s)  { a64_emit(0x53003C00 | (s << 5
 LOWFUNC_A64 raw_zero_extend_8_rr(int d, int s)   { a64_emit(0x53001C00 | (s << 5) | d); }
 LOWFUNC_A64 raw_bswap_32(int r)                  { a64_emit(0x5AC00800 | (r << 5) | r); }
 
+/*
+ * ROXL / ROXR of a data register.  The X flag, which the caller has copied into
+ * the carry flag, is the (bits+1)th bit of the value that is rotated, so the
+ * operation is a rotation of a (bits+1) bit number:
+ *   t = X<<bits | value;  t = rotate(t, count mod (bits+1));
+ *   value = t, X = C = bit 'bits' of t; N and Z from the value, V = 0
+ * (a count that is 0 mod bits+1 leaves everything as it is and gives C = X,
+ * as the 68k does).
+ * c = register with the count (modulo 64 first), or -1: the constant imm (1..8).
+ * t1, t2 = scratch registers, only used with a count in a register.
+ */
+static inline void a64_rox(int d, int c, int t1, int t2, int bits, int left, uae_u32 imm)
+{
+	int n1 = bits + 1;
+	a64_emit(0x1A9F37E0 | REG_WORK1);                                                  /* cset w16,cs : X */
+	a64_emit(0xD3400000 | ((bits - 1) << 10) | (d << 5) | REG_WORK2);                  /* ubfx x17,xd,#0,#bits */
+	a64_emit(0xAA000000 | (REG_WORK1 << 16) | (bits << 10) | (REG_WORK2 << 5) | REG_WORK2); /* orr x17,x17,x16,lsl #bits */
+	if (c >= 0) {
+		a64_emit(0x12001400 | (c << 5) | t1);                                          /* and wt1,wc,#63 */
+		a64_emit(0x52800000 | (n1 << 5) | REG_WORK1);                                  /* mov w16,#bits+1 */
+		a64_emit(0x1AC00800 | (REG_WORK1 << 16) | (t1 << 5) | t2);                     /* udiv wt2,wt1,w16 */
+		a64_emit(0x1B008000 | (REG_WORK1 << 16) | (t1 << 10) | (t2 << 5) | t1);        /* msub wt1,wt2,w16,wt1 : count mod bits+1 */
+		if (!left) {
+			a64_emit(0x52800000 | (n1 << 5) | t2);                                     /* mov wt2,#bits+1 */
+			a64_emit(0x4B000000 | (t1 << 16) | (t2 << 5) | t1);                        /* sub wt1,wt2,wt1 : rotate left by bits+1-count */
+		}
+		a64_emit(0x9AC02000 | (t1 << 16) | (REG_WORK2 << 5) | REG_WORK1);              /* lsl x16,x17,xt1 */
+		a64_emit(0x52800000 | (n1 << 5) | t2);                                         /* mov wt2,#bits+1 */
+		a64_emit(0x4B000000 | (t1 << 16) | (t2 << 5) | t2);                            /* sub wt2,wt2,wt1 */
+		a64_emit(0x9AC02400 | (t2 << 16) | (REG_WORK2 << 5) | REG_WORK2);              /* lsr x17,x17,xt2 */
+	} else {
+		int L = left ? imm : n1 - imm;                                                 /* rotate left by L, 1..bits */
+		a64_emit(0xD3400000 | (((64 - L) & 63) << 16) | ((63 - L) << 10) | (REG_WORK2 << 5) | REG_WORK1);  /* lsl x16,x17,#L */
+		a64_emit(0xD340FC00 | ((n1 - L) << 16) | (REG_WORK2 << 5) | REG_WORK2);        /* lsr x17,x17,#bits+1-L */
+	}
+	a64_emit(0xAA000000 | (REG_WORK1 << 16) | (REG_WORK2 << 5) | REG_WORK2);           /* orr x17,x17,x16 */
+	a64_emit(0xD3400000 | (bits << 10) | (REG_WORK2 << 5) | REG_WORK2);                /* ubfx x17,x17,#0,#bits+1 */
+	a64_emit(0xD3400000 | (bits << 16) | (bits << 10) | (REG_WORK2 << 5) | REG_WORK1); /* ubfx x16,x17,#bits,#1 : new X/C */
+	if (bits == 32) {
+		a64_emit(0x2A0003E0 | (REG_WORK2 << 16) | d);                                  /* mov wd,w17 */
+		a64_emit(0x6A00001F | (d << 16) | (d << 5));                                   /* tst wd,wd */
+	} else {
+		a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK2 << 5) | d);              /* bfxil wd,w17,#0,#bits */
+		a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (REG_WORK2 << 5) | REG_WORK2); /* lsl w17,w17,#32-bits */
+		a64_emit(0x6A00001F | (REG_WORK2 << 16) | (REG_WORK2 << 5));                   /* tst w17,w17 */
+	}
+	a64_emit(0xD53B4200 | REG_WORK2);                                                  /* mrs x17,nzcv */
+	a64_emit(0xB3400000 | (35 << 16) | (REG_WORK1 << 5) | REG_WORK2);                  /* bfi x17,x16,#29,#1 */
+	a64_emit(0xD51B4200 | REG_WORK2);                                                  /* msr nzcv,x17 */
+}
+
+/*
+ * ASL of a data register, with all the flags (V included).
+ * The value is placed at the top of a 64 bit register: then the shift is a plain
+ * 64 bit shift, and V (the sign changed at some point) is "shifting back does
+ * not give the original value".
+ *   c = register with the count (modulo 64), or -1: the constant imm (1..8)
+ * t1, t2 = scratch.  A count of 0 gives C = 0 (X as the other shifts of this back end).
+ */
+static inline void a64_asl(int d, int c, int t1, int t2, int bits, uae_u32 imm)
+{
+	a64_emit(0xD3400000 | (((bits) & 63) << 16) | ((63 - (64 - bits)) << 10) | (d << 5) | REG_WORK1);   /* lsl x16,xd,#64-bits */
+	if (c >= 0) {
+		a64_emit(0x12001400 | (c << 5) | t1);                                          /* and wt1,wc,#63 */
+		a64_emit(0x9AC02000 | (t1 << 16) | (REG_WORK1 << 5) | REG_WORK2);              /* lsl x17,x16,xt1 */
+		a64_emit(0x9AC02800 | (t1 << 16) | (REG_WORK2 << 5) | t2);                     /* asr xt2,x17,xt1 */
+	} else {
+		a64_emit(0xD3400000 | (((64 - imm) & 63) << 16) | ((63 - imm) << 10) | (REG_WORK1 << 5) | REG_WORK2); /* lsl x17,x16,#imm */
+		a64_emit(0x9340FC00 | (imm << 16) | (REG_WORK2 << 5) | t2);                    /* asr xt2,x17,#imm */
+	}
+	a64_emit(0xEB00001F | (REG_WORK1 << 16) | (t2 << 5));                              /* cmp xt2,x16 */
+	a64_emit(0x1A9F07E0 | t2);                                                         /* cset wt2,ne : V */
+	if (c >= 0) {
+		a64_emit(0x7100001F | (t1 << 5));                                              /* cmp wt1,#0 */
+		a64_emit(0x51000400 | (t1 << 5) | t1);                                         /* sub wt1,wt1,#1 */
+		a64_emit(0x9AC02000 | (t1 << 16) | (REG_WORK1 << 5) | t1);                     /* lsl xt1,x16,xt1 */
+		a64_emit(0xD340FC00 | (63 << 16) | (t1 << 5) | t1);                            /* lsr xt1,xt1,#63 : the bit shifted out last */
+		a64_emit(0x1A800000 | (t1 << 16) | (0 << 12) | (31 << 5) | t1);                /* csel wt1,wzr,wt1,eq : 0 for a count of 0 */
+	} else {
+		a64_emit(0x53000000 | ((bits - imm) << 16) | ((bits - imm) << 10) | (d << 5) | t1); /* ubfx wt1,wd,#bits-imm,#1 : C */
+	}
+	a64_emit(0xD340FC00 | ((64 - bits) << 16) | (REG_WORK2 << 5) | REG_WORK2);          /* lsr x17,x17,#64-bits : the result */
+	if (bits == 32) {
+		a64_emit(0x2A0003E0 | (REG_WORK2 << 16) | d);                                  /* mov wd,w17 */
+		a64_emit(0x6A00001F | (d << 16) | (d << 5));                                   /* tst wd,wd */
+	} else {
+		a64_emit(0x33000000 | ((bits - 1) << 10) | (REG_WORK2 << 5) | d);              /* bfxil wd,w17,#0,#bits */
+		a64_emit(0x53000000 | (bits << 16) | ((bits - 1) << 10) | (REG_WORK2 << 5) | REG_WORK2); /* lsl w17,w17,#32-bits */
+		a64_emit(0x6A00001F | (REG_WORK2 << 16) | (REG_WORK2 << 5));                   /* tst w17,w17 */
+	}
+	a64_emit(0xD53B4200 | REG_WORK2);                                                  /* mrs x17,nzcv */
+	a64_emit(0xB3400000 | (35 << 16) | (t1 << 5) | REG_WORK2);                         /* bfi x17,xt1,#29,#1 : C */
+	a64_emit(0xB3400000 | (36 << 16) | (t2 << 5) | REG_WORK2);                         /* bfi x17,xt2,#28,#1 : V */
+	a64_emit(0xD51B4200 | REG_WORK2);                                                  /* msr nzcv,x17 */
+}
+
+/*
+ * MOVE to CCR: s = the source (bits 0-4: C V Z N X), x = the host register of
+ * the X flag (bit FLAGBIT_X of regflags.x)
+ */
+static inline void a64_move_to_ccr(int s, int x)
+{
+	a64_emit(0x53000000 | (4 << 16) | (3 << 10) | (s << 5) | REG_WORK2);                  /* lsl w17,ws,#28 : bit 3 -> N, bit 2 -> Z */
+	a64_emit(0x12000000 | (2 << 16) | (1 << 10) | (REG_WORK2 << 5) | REG_WORK2);          /* and w17,w17,#0xc0000000 */
+	a64_emit(0x33000000 | (3 << 16) | (s << 5) | REG_WORK2);                              /* bfi w17,ws,#29,#1 : C */
+	a64_emit(0x53000000 | (1 << 16) | (1 << 10) | (s << 5) | REG_WORK1);                  /* ubfx w16,ws,#1,#1 */
+	a64_emit(0x33000000 | (4 << 16) | (REG_WORK1 << 5) | REG_WORK2);                      /* bfi w17,w16,#28,#1 : V */
+	a64_emit(0xD51B4200 | REG_WORK2);                                                     /* msr nzcv,x17 */
+	a64_emit(0x53000000 | (4 << 16) | (4 << 10) | (s << 5) | x);                          /* ubfx wx,ws,#4,#1 */
+	a64_emit(0x53000000 | (((32 - FLAGBIT_X) & 31) << 16) | ((31 - FLAGBIT_X) << 10) | (x << 5) | x); /* lsl wx,wx,#FLAGBIT_X */
+}
+
+/*
+ * MULU.L / MULS.L (68020): dl = Dl (multiplicand and low half of the result),
+ * s = the source, dh = register for the high half of a 64 bit result, or -1 (none: 32 bit
+ * result, or the same register as Dl).  is64 = the 64 bit form.
+ * Flags as the interpreter has them: N and Z from the whole 64 bit product,
+ * V = the product does not fit in 32 bits (not with a 64 bit result), C = 0.
+ */
+static inline void a64_mull(int dl, int s, int dh, int is_signed, int is64)
+{
+	a64_emit((is_signed ? 0x9B207C00 : 0x9BA07C00) | (s << 16) | (dl << 5) | REG_WORK1);  /* smull/umull x16,wdl,ws */
+	if (is64) {
+		a64_emit(0x2A1F03E0 | REG_WORK2);                                                /* mov w17,wzr : V = 0 */
+	} else if (is_signed) {
+		a64_emit(0x93407C00 | (REG_WORK1 << 5) | REG_WORK2);                             /* sxtw x17,w16 */
+		a64_emit(0xEB00001F | (REG_WORK1 << 16) | (REG_WORK2 << 5));                     /* cmp x17,x16 */
+		a64_emit(0x1A9F07E0 | REG_WORK2);                                                /* cset w17,ne */
+	} else {
+		a64_emit(0xD340FC00 | (32 << 16) | (REG_WORK1 << 5) | REG_WORK2);                /* lsr x17,x16,#32 */
+		a64_emit(0xF100001F | (REG_WORK2 << 5));                                         /* cmp x17,#0 */
+		a64_emit(0x1A9F07E0 | REG_WORK2);                                                /* cset w17,ne */
+	}
+	if (dh >= 0)
+		a64_emit(0xD340FC00 | (32 << 16) | (REG_WORK1 << 5) | dh);                       /* lsr xdh,x16,#32 */
+	a64_emit(0x2A0003E0 | (REG_WORK1 << 16) | dl);                                       /* mov wdl,w16 */
+	a64_emit(0xEA00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                         /* tst x16,x16 : N, Z */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                    /* mrs x16,nzcv */
+	a64_emit(0xB3400000 | (36 << 16) | (REG_WORK2 << 5) | REG_WORK1);                    /* bfi x16,x17,#28,#1 : V */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                    /* msr nzcv,x16 */
+}
+
+/*
+ * DIVU.L / DIVS.L (68020): dq = Dq, dr = Dr (the same host register as dq when they are the
+ * same register), s = divisor (not zero), t1/t2 scratch.
+ * mode: bit 0 = signed, bit 1 = 64 bit dividend Dr:Dq.  As the interpreter: on overflow
+ * nothing is written, N = V = 1, C = 0 and Z is left as it was; otherwise Dr = remainder,
+ * Dq = quotient, N/Z from the quotient, V = C = 0.
+ */
+static inline void a64_divl(int dq, int dr, int s, int t1, int t2, int mode)
+{
+	int is_signed = mode & 1;
+	a64_emit(is_signed ? (0x93407C00 | (dq << 5) | REG_WORK1) : (0x2A0003E0 | (dq << 16) | REG_WORK1));  /* x16 = Dq (sxtw / mov) */
+	if (mode & 2)
+		a64_emit(0xB3400000 | (32 << 16) | (31 << 10) | (dr << 5) | REG_WORK1);       /* bfi x16,xdr,#32,#32 : Dr:Dq */
+	a64_emit(is_signed ? (0x93407C00 | (s << 5) | REG_WORK2) : (0x2A0003E0 | (s << 16) | REG_WORK2));   /* x17 = divisor */
+	a64_emit((is_signed ? 0x9AC00C00 : 0x9AC00800) | (REG_WORK2 << 16) | (REG_WORK1 << 5) | t1);        /* sdiv/udiv xt1,x16,x17 */
+	a64_emit(0x9B008000 | (REG_WORK2 << 16) | (REG_WORK1 << 10) | (t1 << 5) | t2);   /* msub xt2,xt1,x17,x16 : remainder */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                /* mrs x16,nzcv : the old flags */
+	if (is_signed) {
+		a64_emit(0x93407C00 | (t1 << 5) | REG_WORK2);                                /* sxtw x17,wt1 */
+		a64_emit(0xEB00001F | (t1 << 16) | (REG_WORK2 << 5));                        /* cmp x17,xt1 : NE = overflow */
+	} else {
+		a64_emit(0xD340FC00 | (32 << 16) | (t1 << 5) | REG_WORK2);                   /* lsr x17,xt1,#32 */
+		a64_emit(0xF100001F | (REG_WORK2 << 5));                                     /* cmp x17,#0 : NE = overflow */
+	}
+	a64_emit(0x1A9F07E0 | REG_WORK2);                                                /* cset w17,ne */
+	a64_emit(0x1A800000 | (t1 << 16) | (1 << 12) | (dq << 5) | dq);                  /* csel wdq,wdq,wt1,ne : Dq = quotient */
+	if (dr != dq)
+		a64_emit(0x1A800000 | (t2 << 16) | (1 << 12) | (dr << 5) | dr);              /* csel wdr,wdr,wt2,ne : Dr = remainder */
+	a64_emit(0x6A00001F | (t1 << 16) | (t1 << 5));                                   /* tst wt1,wt1 : N, Z */
+	a64_emit(0xD53B4200 | t2);                                                       /* mrs xt2,nzcv */
+	a64_emit(0x12000000 | (2 << 16) | (REG_WORK1 << 5) | REG_WORK1);                 /* and w16,w16,#0x40000000 : old Z */
+	a64_emit(0x52A00000 | (0x9000 << 5) | t1);                                       /* mov wt1,#0x90000000 */
+	a64_emit(0x2A000000 | (t1 << 16) | (REG_WORK1 << 5) | REG_WORK1);                /* orr w16,w16,wt1 : flags of an overflow */
+	a64_emit(0x7100001F | (REG_WORK2 << 5));                                         /* cmp w17,#0 */
+	a64_emit(0x1A800000 | (t2 << 16) | (1 << 12) | (REG_WORK1 << 5) | REG_WORK1);    /* csel w16,w16,wt2,ne */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                /* msr nzcv,x16 */
+}
+
+/*
+ * ABCD / SBCD / NBCD on the low byte of d (mode 0, 1, 2; NBCD: s is not used).
+ * x = register that holds the X flag at bit 8, t1..t4 = scratch.
+ * The NZCV flags have to be live: Z is only cleared, as the 68k does. The
+ * arithmetic is the one of the interpreter (bug for bug).
+ */
+static inline void a64_bcd(int d, int s, int x, int t1, int t2, int t3, int t4, int mode)
+{
+	a64_emit(0xD53B4200 | t3);                                                   /* mrs xt3,nzcv : the old Z */
+	a64_emit(0x53000000 | (8 << 16) | (8 << 10) | (x << 5) | t1);                /* ubfx wt1,wx,#8,#1 : X */
+	if (mode == 0) {                                                             /* ABCD */
+		a64_emit(0x12000000 | (0 << 16) | (3 << 10) | (s << 5) | REG_WORK1);     /* and w16,ws,#0xf */
+		a64_emit(0x12000000 | (0 << 16) | (3 << 10) | (d << 5) | REG_WORK2);     /* and w17,wd,#0xf */
+		a64_emit(0x0B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1); /* add w16,w16,w17 */
+		a64_emit(0x0B000000 | (t1 << 16) | (REG_WORK1 << 5) | REG_WORK1);        /* add w16,w16,wt1 : lo */
+		a64_emit(0x12000000 | (28 << 16) | (3 << 10) | (s << 5) | t2);           /* and wt2,ws,#0xf0 */
+		a64_emit(0x12000000 | (28 << 16) | (3 << 10) | (d << 5) | REG_WORK2);    /* and w17,wd,#0xf0 */
+		a64_emit(0x0B000000 | (REG_WORK2 << 16) | (t2 << 5) | t2);               /* add wt2,wt2,w17 */
+		a64_emit(0x0B000000 | (REG_WORK1 << 16) | (t2 << 5) | t2);               /* add wt2,wt2,w16 : tmp */
+		a64_emit(0x7100001F | (9 << 10) | (REG_WORK1 << 5));                     /* cmp w16,#9 */
+		a64_emit(0x11000000 | (6 << 10) | (t2 << 5) | REG_WORK2);                /* add w17,wt2,#6 */
+		a64_emit(0x1A800000 | (t2 << 16) | (8 << 12) | (REG_WORK2 << 5) | t4);   /* csel wt4,w17,wt2,hi : newv */
+		a64_emit(0x12000000 | (28 << 16) | (5 << 10) | (t4 << 5) | REG_WORK1);   /* and w16,wt4,#0x3f0 */
+		a64_emit(0x7100001F | (0x90 << 10) | (REG_WORK1 << 5));                  /* cmp w16,#0x90 */
+		a64_emit(0x1A9F07E0 | (9 << 12) | t1);                                   /* cset wt1,hi : C */
+		a64_emit(0x11000000 | (0x60 << 10) | (t4 << 5) | REG_WORK2);             /* add w17,wt4,#0x60 */
+		a64_emit(0x1A800000 | (t4 << 16) | (8 << 12) | (REG_WORK2 << 5) | t4);   /* csel wt4,w17,wt4,hi */
+	} else if (mode == 1) {                                                      /* SBCD */
+		a64_emit(0x12000000 | (0 << 16) | (3 << 10) | (d << 5) | REG_WORK1);     /* and w16,wd,#0xf */
+		a64_emit(0x12000000 | (0 << 16) | (3 << 10) | (s << 5) | REG_WORK2);     /* and w17,ws,#0xf */
+		a64_emit(0x4B000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1); /* sub w16,w16,w17 */
+		a64_emit(0x4B000000 | (t1 << 16) | (REG_WORK1 << 5) | REG_WORK1);        /* sub w16,w16,wt1 : lo */
+		a64_emit(0x12000000 | (28 << 16) | (3 << 10) | (d << 5) | t2);           /* and wt2,wd,#0xf0 */
+		a64_emit(0x12000000 | (28 << 16) | (3 << 10) | (s << 5) | REG_WORK2);    /* and w17,ws,#0xf0 */
+		a64_emit(0x4B000000 | (REG_WORK2 << 16) | (t2 << 5) | t2);               /* sub wt2,wt2,w17 */
+		a64_emit(0x0B000000 | (REG_WORK1 << 16) | (t2 << 5) | t2);               /* add wt2,wt2,w16 : tmp */
+		a64_emit(0x7100001F | (REG_WORK1 << 5));                                 /* cmp w16,#0 */
+		a64_emit(0x51000000 | (6 << 10) | (t2 << 5) | REG_WORK2);                /* sub w17,wt2,#6 */
+		a64_emit(0x1A800000 | (t2 << 16) | (11 << 12) | (REG_WORK2 << 5) | t4);  /* csel wt4,w17,wt2,lt */
+		a64_emit(0x52800000 | (6 << 5) | REG_WORK1);                             /* mov w16,#6 */
+		a64_emit(0x1A800000 | (31 << 16) | (11 << 12) | (REG_WORK1 << 5) | REG_WORK1);   /* csel w16,w16,wzr,lt : bcd */
+		a64_emit(0x12000000 | (0 << 16) | (7 << 10) | (d << 5) | REG_WORK2);     /* and w17,wd,#0xff */
+		a64_emit(0x4B000000 | (t1 << 16) | (REG_WORK2 << 5) | REG_WORK2);        /* sub w17,w17,wt1 */
+		a64_emit(0x12000000 | (0 << 16) | (7 << 10) | (s << 5) | t1);            /* and wt1,ws,#0xff */
+		a64_emit(0x4B000000 | (t1 << 16) | (REG_WORK2 << 5) | REG_WORK2);        /* sub w17,w17,wt1 : v1 */
+		a64_emit(0x7100001F | (REG_WORK2 << 5));                                 /* cmp w17,#0 */
+		a64_emit(0x51000000 | (0x60 << 10) | (t4 << 5) | t1);                    /* sub wt1,wt4,#0x60 */
+		a64_emit(0x1A800000 | (t4 << 16) | (11 << 12) | (t1 << 5) | t4);         /* csel wt4,wt1,wt4,lt : newv */
+		a64_emit(0x4B000000 | (REG_WORK1 << 16) | (REG_WORK2 << 5) | REG_WORK2); /* sub w17,w17,w16 : v2 */
+		a64_emit(0x7100001F | (REG_WORK2 << 5));                                 /* cmp w17,#0 */
+		a64_emit(0x1A9F07E0 | (10 << 12) | t1);                                  /* cset wt1,lt : C */
+	} else {                                                                     /* NBCD */
+		a64_emit(0x12000000 | (0 << 16) | (3 << 10) | (d << 5) | REG_WORK1);     /* and w16,wd,#0xf */
+		a64_emit(0x4B0003E0 | (REG_WORK1 << 16) | REG_WORK1);                    /* neg w16,w16 */
+		a64_emit(0x4B000000 | (t1 << 16) | (REG_WORK1 << 5) | REG_WORK1);        /* sub w16,w16,wt1 : lo */
+		a64_emit(0x12000000 | (28 << 16) | (3 << 10) | (d << 5) | t2);           /* and wt2,wd,#0xf0 */
+		a64_emit(0x4B0003E0 | (t2 << 16) | t2);                                  /* neg wt2,wt2 */
+		a64_emit(0x7100001F | (REG_WORK1 << 5));                                 /* cmp w16,#0 */
+		a64_emit(0x51000000 | (6 << 10) | (REG_WORK1 << 5) | REG_WORK2);         /* sub w17,w16,#6 */
+		a64_emit(0x1A800000 | (REG_WORK1 << 16) | (11 << 12) | (REG_WORK2 << 5) | REG_WORK1);  /* csel w16,w17,w16,lt */
+		a64_emit(0x0B000000 | (REG_WORK1 << 16) | (t2 << 5) | t2);               /* add wt2,wt2,w16 : tmp */
+		a64_emit(0x2A0003E0 | (t2 << 16) | t4);                                  /* mov wt4,wt2 */
+		a64_emit(0x12000000 | (28 << 16) | (4 << 10) | (t4 << 5) | REG_WORK1);   /* and w16,wt4,#0x1f0 */
+		a64_emit(0x7100001F | (0x90 << 10) | (REG_WORK1 << 5));                  /* cmp w16,#0x90 */
+		a64_emit(0x1A9F07E0 | (9 << 12) | t1);                                   /* cset wt1,hi : C */
+		a64_emit(0x51000000 | (0x60 << 10) | (t4 << 5) | REG_WORK2);             /* sub w17,wt4,#0x60 */
+		a64_emit(0x1A800000 | (t4 << 16) | (8 << 12) | (REG_WORK2 << 5) | t4);   /* csel wt4,w17,wt4,hi */
+	}
+	a64_emit(0x53000000 | (8 << 16) | (7 << 10) | (t4 << 5) | REG_WORK1);        /* lsl w16,wt4,#24 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                 /* tst w16,w16 : N, Z */
+	a64_emit(0xD53B4200 | REG_WORK1);                                            /* mrs x16,nzcv */
+	a64_emit(0x2A2003E0 | (t3 << 16) | REG_WORK2);                               /* mvn w17,wt3 */
+	a64_emit(0x12000000 | (2 << 16) | (REG_WORK2 << 5) | REG_WORK2);             /* and w17,w17,#0x40000000 : old Z clear */
+	a64_emit(0x0A200000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);     /* bic w16,w16,w17 : Z stays clear */
+	a64_bfi_x(REG_WORK1, t1, 29, 1);                                             /* C */
+	if (mode == 0) {
+		a64_emit(0x0A200000 | (t2 << 16) | (t4 << 5) | REG_WORK2);               /* bic w17,wt4,wt2 */
+	} else {
+		a64_emit(0x0A200000 | (t4 << 16) | (t2 << 5) | REG_WORK2);               /* bic w17,wt2,wt4 */
+	}
+	a64_emit(0x53000000 | (7 << 16) | (7 << 10) | (REG_WORK2 << 5) | REG_WORK2); /* ubfx w17,w17,#7,#1 : V */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 28, 1);
+	a64_emit(0x33000000 | (7 << 10) | (t4 << 5) | d);                            /* bfxil wd,wt4,#0,#8 : the result */
+	a64_emit(0xD51B4200 | REG_WORK1);                                            /* msr nzcv,x16 */
+}
+
+/*
+ * LSL/LSR/ASR/ROL/ROR by 1 of the low 16 bits of d (the shifts of a word in memory).
+ * kind: 0 LSL, 1 LSR, 2 ASR, 3 ROL, 4 ROR.  N, Z from the result, C = the bit shifted out, V = 0.
+ */
+static inline void a64_shift1_w(int d, int kind)
+{
+	int left = (kind == 0 || kind == 3);
+	if (kind == 2)
+		a64_emit(0x13003C00 | (d << 5) | REG_WORK1);                                  /* sxth w16,wd */
+	else
+		a64_emit(0x53003C00 | (d << 5) | REG_WORK1);                                  /* uxth w16,wd */
+	if (left)
+		a64_emit(0x53000000 | (15 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK2);  /* ubfx w17,w16,#15,#1 : C */
+	else
+		a64_emit(0x53000000 | (0 << 16) | (0 << 10) | (REG_WORK1 << 5) | REG_WORK2);    /* ubfx w17,w16,#0,#1 : C */
+	switch (kind) {
+	case 0: a64_emit(0x53000000 | (31 << 16) | (30 << 10) | (REG_WORK1 << 5) | REG_WORK1); break;   /* lsl w16,w16,#1 */
+	case 1: a64_emit(0x53000000 | (1 << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1); break;    /* lsr w16,w16,#1 */
+	case 2: a64_emit(0x13000000 | (1 << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1); break;    /* asr w16,w16,#1 */
+	case 3:
+		a64_emit(0x2A000000 | (REG_WORK1 << 16) | (1 << 10) | (REG_WORK2 << 5) | REG_WORK1);       /* orr w16,w17,w16,lsl #1 */
+		break;
+	default:
+		a64_emit(0x53000000 | (1 << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK1);              /* lsr w16,w16,#1 */
+		a64_emit(0x2A000000 | (REG_WORK2 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK1);      /* orr w16,w16,w17,lsl #15 */
+		break;
+	}
+	a64_emit(0x33000000 | (15 << 10) | (REG_WORK1 << 5) | d);                         /* bfxil wd,w16,#0,#16 : the result */
+	a64_emit(0x53000000 | (16 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK1);    /* lsl w16,w16,#16 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                      /* tst w16,w16 : N, Z */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                 /* mrs x16,nzcv */
+	a64_emit(0xB3400000 | (35 << 16) | (REG_WORK2 << 5) | REG_WORK1);                 /* bfi x16,x17,#29,#1 : C */
+	a64_emit(0xD51B4200 | REG_WORK1);                                                 /* msr nzcv,x16 */
+}
+
+/*
+ * DIVU.W / DIVS.W: d = 32 bit dividend, s = divisor (low 16 bits, never zero,
+ * the zero case has already left the block), t = scratch.
+ * Result and flags as the interpreter does: on overflow d is unchanged,
+ * N=V=1, Z=C=0; otherwise d = rem<<16 | quot, N/Z from the 16 bit quotient,
+ * V=C=0.
+ */
+static inline void a64_div_w(int d, int s, int t, int is_signed)
+{
+	if (is_signed) {
+		a64_emit(0x13003C00 | (s << 5) | REG_WORK2);                              /* sxth w17,ws */
+		a64_emit(0x1AC00C00 | (REG_WORK2 << 16) | (d << 5) | REG_WORK1);          /* sdiv w16,wd,w17 */
+		a64_emit(0x1B008000 | (REG_WORK2 << 16) | (d << 10) | (REG_WORK1 << 5) | t); /* msub wt,w16,w17,wd */
+		a64_emit(0x6B20A000 | (REG_WORK1 << 16) | (REG_WORK1 << 5) | 31);         /* cmp w16,w16,sxth: NE = overflow */
+	} else {
+		a64_emit(0x53003C00 | (s << 5) | REG_WORK2);                              /* uxth w17,ws */
+		a64_emit(0x1AC00800 | (REG_WORK2 << 16) | (d << 5) | REG_WORK1);          /* udiv w16,wd,w17 */
+		a64_emit(0x1B008000 | (REG_WORK2 << 16) | (d << 10) | (REG_WORK1 << 5) | t); /* msub wt,w16,w17,wd */
+		a64_emit(0x53000000 | (16 << 16) | (31 << 10) | (REG_WORK1 << 5) | REG_WORK2); /* lsr w17,w16,#16 */
+		a64_emit(0x7100001F | (REG_WORK2 << 5));                                  /* cmp w17,#0: NE = overflow */
+	}
+	a64_emit(0x1A9F07E0 | REG_WORK2);                                             /* cset w17,ne */
+	a64_emit(0x53003C00 | (REG_WORK1 << 5) | REG_WORK1);                          /* uxth w16,w16 (quotient) */
+	a64_emit(0x2A000000 | (t << 16) | (16 << 10) | (REG_WORK1 << 5) | t);         /* orr wt,w16,wt,lsl #16 */
+	a64_emit(0x1A800000 | (t << 16) | (1 << 12) | (d << 5) | d);                  /* csel wd,wd,wt,ne (keep d on overflow) */
+	a64_emit(0x53000000 | (16 << 16) | (15 << 10) | (REG_WORK1 << 5) | REG_WORK1); /* lsl w16,w16,#16 */
+	a64_emit(0x6A00001F | (REG_WORK1 << 16) | (REG_WORK1 << 5));                  /* tst w16,w16: N,Z of the quotient */
+	a64_emit(0xD53B4200 | REG_WORK1);                                             /* mrs x16,nzcv */
+	a64_emit(0x7100001F | (REG_WORK2 << 5));                                      /* cmp w17,#0 */
+	a64_emit(0x52A00000 | (0x9000 << 5) | REG_WORK2);                             /* mov w17,#0x90000000 (N,V) */
+	a64_emit(0x1A800000 | (REG_WORK1 << 16) | (1 << 12) | (REG_WORK2 << 5) | REG_WORK1); /* csel w16,w17,w16,ne */
+	a64_emit(0xD51B4200 | REG_WORK1);                                             /* msr nzcv,x16 */
+}
+
 /* d = s + offset (32 bit) */
 LOWFUNC_A64 raw_lea_l_brr(int d, int s, uae_u32 offset)
 {

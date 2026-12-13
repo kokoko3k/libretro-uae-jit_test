@@ -83,3 +83,29 @@ Known and left as in the x86 JIT: a register shift count of 0 does not leave X/C
 (the selftest keeps count 0 out of the comparison); LSL Dx,Dx is not translated (same register for
 count and data).  Not translated yet: ROXL/ROXR, CMPM, EXG, MOVE to CCR, MULL/DIVU/DIVS, SBCD family,
 privileged instructions (these stay interpreted on purpose).
+
+## AArch64: nearly everything translated (2026-12-13)
+New mechanism: `gencomp.c` has `#ifdef GEN_A64_EXTRA` cases (default output unchanged).
+`sources/src/jit/gen_a64_extra.sh <repo root> <work dir>` builds gencomp twice and writes
+`compemu_a64_extra.c` (generated, do not edit): the handlers that are new or differ from the committed
+`compemu.c`, renamed `a64x_*`, plus a table `a64_extra_tbl[]` that `build_comp()` installs after the
+normal tables (CPU_arm64 only; the x86 tables are untouched).  To change one of these instructions,
+edit the `GEN_A64_EXTRA` case in gencomp.c and rerun the script.
+Newly translated (all tested against the interpreter by the selftest, bug for bug):
+DIVU/DIVS.W, DIVL, MULL, ROXL/ROXR, ASL with V, MOVE to CCR, word shifts in memory, TAS, CHK (out of
+bounds leaves the block through the interpreter, exception 6), DIV by zero (same, exception 5),
+ABCD/SBCD/NBCD, MOVEP, PACK/UNPK, CAS (not atomic; the memory is rewritten with its old value when the
+compare fails), TRAPcc/TRAPV (exception 7 through the interpreter), Bcc/DBcc/Scc with VC/VS,
+LINK/UNLK on A7, LINK.L, BSR.L, MULL/DIVL with an immediate, SUBX and shifts whose count register is
+the data register (the count is copied first).
+Fixed on the way: a register shift count of 0 now clears C and leaves X alone (ASL/ASR/LSL/LSR/ROL/ROR,
+as the interpreter); the selftest no longer avoids that case.
+Exception paths are tested by `a64_selftest_div0()` (runs from the first compile_block, because the
+interpreter cannot take exceptions during build_comp).
+Still interpreted on purpose: system instructions (MOVE to/from SR, ANDI/ORI/EORI SR, RTE, RTR, TRAP,
+STOP, RESET, MOVEC, MOVE USP, BKPT, MOVES), FPU and MMU/040 opcodes.
+Still interpreted for now (rare 68020 instructions): CAS2, CHK2, BFxxx bit fields, CALLM/RTM.
+`PUAE_A64_MISSING=1` lists the opcodes that are not translated.
+Selftest: 42402 opcodes, 678432 cases, 0 failures; mem/slow/fault/cc 0 failures; exception test 128 cases.
+Profiling note (earlier): the interpreter fallbacks were <1% of the host instructions per frame, so the
+speed gain of these translations is within noise; they matter for completeness.

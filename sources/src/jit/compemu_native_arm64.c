@@ -42,7 +42,33 @@ static bool a64_native_enabled(int opcode)
 		/* group 16: shifts and rotates of a data register, count immediate or in a register */
 		bool shiftop = id->mnemo == i_ASL || id->mnemo == i_ASR || id->mnemo == i_LSL ||
 		               id->mnemo == i_LSR || id->mnemo == i_ROL || id->mnemo == i_ROR;
-		if (shiftop && id->dmode == Dreg && (id->smode == immi || (id->smode == Dreg && ((opcode >> 9) & 7) != (opcode & 7))))
+		if (shiftop && id->dmode == Dreg && (id->smode == immi || id->smode == Dreg))
+			return true;
+		/* ROXL/ROXR of a data register (compemu_a64_extra.c) */
+		if ((id->mnemo == i_ROXL || id->mnemo == i_ROXR) && id->dmode == Dreg && (id->smode == immi || id->smode == Dreg))
+			return true;
+		/* MOVE to CCR (compemu_a64_extra.c); MOVE to SR is a system instruction */
+		if (id->mnemo == i_MV2SR && id->size == sz_byte &&
+				(id->smode == Dreg || id->smode == imm || id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+				 id->smode == Ad16 || id->smode == Ad8r || id->smode == absw || id->smode == absl || id->smode == PC16 || id->smode == PC8r))
+			return true;
+		/* MULU.L / MULS.L (compemu_a64_extra.c) */
+		if ((id->mnemo == i_MULL || id->mnemo == i_DIVL) && (id->dmode == Dreg || id->dmode == imm || id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi ||
+				id->dmode == Ad16 || id->dmode == Ad8r || id->dmode == absw || id->dmode == absl || id->dmode == PC16 || id->dmode == PC8r))
+			return true;
+		/* the shifts of a word in memory (compemu_a64_extra.c) */
+		if ((id->mnemo == i_ASRW || id->mnemo == i_ASLW || id->mnemo == i_LSRW || id->mnemo == i_LSLW ||
+				id->mnemo == i_ROLW || id->mnemo == i_RORW || id->mnemo == i_ROXLW || id->mnemo == i_ROXRW) &&
+				(id->smode == Aind || id->smode == Aipi || id->smode == Apdi || id->smode == Ad16 ||
+				 id->smode == Ad8r || id->smode == absw || id->smode == absl))
+			return true;
+		/* TAS and CHK (compemu_a64_extra.c): CHK leaves the block through the interpreter when out of bounds */
+		if (id->mnemo == i_TAS && (id->smode == Dreg || id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+				id->smode == Ad16 || id->smode == Ad8r || id->smode == absw || id->smode == absl))
+			return true;
+		if (id->mnemo == i_CHK && id->dmode == Dreg && (id->smode == Dreg || id->smode == imm || id->smode == Aind ||
+				id->smode == Aipi || id->smode == Apdi || id->smode == Ad16 || id->smode == Ad8r || id->smode == absw ||
+				id->smode == absl || id->smode == PC16 || id->smode == PC8r))
 			return true;
 		/* group 17: BCHG/BCLR/BSET on a data register or a simple memory operand */
 		if ((id->mnemo == i_BCHG || id->mnemo == i_BCLR || id->mnemo == i_BSET) &&
@@ -60,14 +86,24 @@ static bool a64_native_enabled(int opcode)
 				(id->smode == Dreg || id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
 				 id->smode == Ad16 || id->smode == absw || id->smode == absl || id->smode == Ad8r))
 			return true;
-		if (((id->mnemo == i_LINK && id->size == sz_word) || id->mnemo == i_UNLK) && (opcode & 7) != 7)
+		if (id->mnemo == i_LINK || id->mnemo == i_UNLK)
 			return true;
-		if (id->mnemo == i_NOP)
+		/* ABCD/SBCD Dn,Dn and -(An),-(An); NBCD */
+		if ((id->mnemo == i_ABCD || id->mnemo == i_SBCD) && (id->smode == Dreg || id->smode == Apdi))
+			return true;
+		if (id->mnemo == i_NBCD && (id->smode == Dreg || id->smode == Aind || id->smode == Aipi || id->smode == Apdi ||
+				id->smode == Ad16 || id->smode == Ad8r || id->smode == absw || id->smode == absl))
+			return true;
+		if (id->mnemo == i_CAS && (id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi || id->dmode == Ad16 ||
+				id->dmode == Ad8r || id->dmode == absw || id->dmode == absl))
+			return true;
+		if (id->mnemo == i_PACK || id->mnemo == i_UNPK)
+			return true;
+		if (id->mnemo == i_MVPRM || id->mnemo == i_MVPMR)
+			return true;
+		if (id->mnemo == i_NOP || id->mnemo == i_TRAPcc || id->mnemo == i_TRAPV)
 			return true;
 		/* group 19: the rest of the integer instructions the generic JIT can translate */
-		/* SUBX Dn,Dn: source and destination are the same host register, the borrow sequence needs two */
-		if (id->mnemo == i_SUBX && id->smode == Dreg && ((opcode >> 9) & 7) == (opcode & 7))
-			return false;
 		switch (id->mnemo) {
 		case i_Scc: case i_NEGX: case i_SUBX: case i_ADDX: case i_CMPM: case i_EXG:
 		case i_BTST: case i_BCHG: case i_BCLR: case i_BSET: case i_TST: case i_CMP:
@@ -82,7 +118,7 @@ static bool a64_native_enabled(int opcode)
 		}
 		if (id->mnemo == i_PEA && anymem)
 			return true;
-		if ((id->mnemo == i_MULU || id->mnemo == i_MULS) && id->dmode == Dreg &&
+		if ((id->mnemo == i_MULU || id->mnemo == i_MULS || id->mnemo == i_DIVU || id->mnemo == i_DIVS) && id->dmode == Dreg &&
 				(id->smode == Dreg || id->smode == imm || anymem))
 			return true;
 		if ((id->mnemo == i_MVMEL || id->mnemo == i_MVMLE) &&
@@ -543,6 +579,16 @@ static void a64_probe(void)
 	munmap(code, 65536);
 	if (getenv("PUAE_A64_PROBE"))
 		a64_msg("A64 PROBE: %d opcodes translate, %d dropped\n", ok, dropped);
+	if (getenv("PUAE_A64_MISSING")) {
+		for (uae_u32 op = 0; op < 65536; op++) {
+			if (compfunctbl[op] || table68k[op].mnemo == i_ILLG)
+				continue;
+			const char *nm = "?";
+			for (int f = 0; lookuptab[f].name[0]; f++)
+				if (lookuptab[f].mnemo == table68k[op].mnemo) { nm = lookuptab[f].name; break; }
+			a64_msg("A64 MISSING %04x %s\n", op, nm);
+		}
+	}
 	if (getenv("PUAE_A64_LIST")) {
 		for (uae_u32 op = 0; op < 65536; op++) {
 			if (!compfunctbl[op])
@@ -553,6 +599,144 @@ static void a64_probe(void)
 			a64_msg("A64 OP %04x %s %d %d %d\n", op, nm, (int)table68k[op].size, (int)table68k[op].smode, (int)table68k[op].dmode);
 		}
 	}
+}
+
+/*
+ * DIVU.W / DIVS.W with a zero divisor: the translation leaves the block through
+ * the interpreter, which takes exception 5.  Compare registers, PC and the
+ * exception frame in memory with what the interpreter alone does.
+ */
+static int a64_selftest_div0(uae_u8 *code)
+{
+	static uae_u8 buf[16] __attribute__((aligned(16)));
+	uae_u8 *save_pdn = popall_do_nothing;
+	int cases = 0, fails = 0;
+
+	/* the place a block is left through: restore the registers and return */
+	set_target(code + 16384);
+	uae_u8 *leave = get_target_noopt();
+	raw_pop_preserved_regs();
+	a64_ret();
+	flush_cpu_icache(leave, get_target_noopt());
+	popall_do_nothing = leave;
+	uae_u32 save_vec = get_long(0x14);
+	uae_u32 save_vec7 = get_long(0x1c);
+	put_long(0x14, 0x10200);                  /* exception 5 vector: somewhere in chip RAM */
+	put_long(0x1c, 0x10200);                  /* exception 7 (TRAPcc, TRAPV) */
+
+	if (!x_put_long) {
+		a64_msg("A64 SELFTEST div0: interpreter not set up\n");
+		return 1;
+	}
+	for (int k = 0; k < 16; k++) {
+		/* DIVU/DIVS D1,D0 and DIVU/DIVS (A1),D0; DIVL.L D1,D0 and (A1),D0; CHK.W and CHK.L D1,D0;
+		 * TRAPcc (always, never, with the condition true and false; with an operand) and TRAPV, V set and clear */
+		static const uae_u16 ops[16] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c51, 0x4181, 0x4101,
+		                                 0x50fc, 0x51fc, 0x56fc, 0x57fc, 0x50fa, 0x50fb, 0x4e76, 0x4e76 };
+		static const uae_u32 flg[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
+		uae_u32 real = ops[k];
+		for (int c = 0; c < 8; c++) {
+			uae_u32 in_regs[16];
+			uae_u32 out_regs[2][16], out_pc[2];
+			buf[0] = real >> 8; buf[1] = real & 255;
+			buf[2] = 0x08; buf[3] = 0x00;         /* DIVL: signed, Dq = Dr = D0 */
+			for (int j = 0; j < 16; j++) in_regs[j] = a64_rnd_value();
+			for (int j = 8; j < 16; j++) in_regs[j] = 0x10100 + (a64_rnd() & 0x3ff0);
+			in_regs[1] &= 0xffff0000;              /* D1.w = 0 */
+			if (real == 0x4c41) in_regs[1] = 0;
+			if (real == 0x4181) { in_regs[1] = 0x7fff; in_regs[0] = 0x8000; }          /* D0.w < 0 */
+			if (real == 0x4101) { in_regs[1] = 0x7fffffff; in_regs[0] = 0x80000000; }  /* D0 < 0 */
+			in_regs[9] = 0x10100 + (a64_rnd() & 0x3ff0);
+			for (int j = 0; j < A64_TM_SIZE; j++) a64_tm_ref[j] = (j >= 0x10140 - A64_TM_BASE && j < 0x10150 - A64_TM_BASE) ? 0 : a64_rnd();
+			/* (A1) must read a zero word too */
+			in_regs[9] = 0x10100 + 0x40;
+			for (int pass = 0; pass < 2; pass++) {
+				if (getenv("PUAE_A64_SELFTRACE")) a64_msg("A64 div0 op=%04x c=%d pass=%d\n", real, c, pass);
+				memcpy((uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, a64_tm_ref, A64_TM_SIZE);
+				for (int j = 0; j < 16; j++) regs.regs[j] = in_regs[j];
+				regflags.cznv = flg[k];
+				regflags.x = 0;
+				regs.pc_p = regs.pc_oldp = buf;
+				regs.pc = 0x10000;
+				if (pass == 0) {
+										cpufunctbl[real](real);
+				} else {
+					set_target(code);
+					raw_push_regs_to_preserve();
+					comp_pc_p = buf;
+					start_pc = 0x10000;
+					start_pc_p = buf;
+					m68k_pc_offset = 0;
+					needed_flags = 0x1f;
+					special_mem = 0;
+					init_comp();
+					failure = 0;
+					compfunctbl[real](real);
+					freescratch();
+					flush(1);
+					raw_pop_preserved_regs();
+					a64_ret();
+					flush_cpu_icache(code, get_target_noopt());
+					((void (*)(void))code)();
+				}
+				memcpy(a64_tm_out[pass], (uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, A64_TM_SIZE);
+				for (int j = 0; j < 16; j++) out_regs[pass][j] = regs.regs[j];
+				out_pc[pass] = m68k_getpc();
+			}
+			cases++;
+			bool notrap = (k == 9 || k == 11 || k == 15);   /* the translation leaves the PC to the end of the block */
+			bool bad = (!notrap && out_pc[0] != out_pc[1]) || memcmp(a64_tm_out[0], a64_tm_out[1], A64_TM_SIZE) != 0;
+			for (int j = 0; j < 16; j++)
+				if (out_regs[0][j] != out_regs[1][j]) bad = true;
+			if (bad) {
+				fails++;
+				a64_msg("A64 SELFTEST div0 FAIL op=%04x pc interp=%08x native=%08x A1=%08x word=%04x\n", real, out_pc[0], out_pc[1], in_regs[9], (unsigned)get_word(in_regs[9]));
+				for (int j = 0; j < 16; j++)
+					if (out_regs[0][j] != out_regs[1][j])
+						a64_msg("   %c%d in=%08x interp=%08x native=%08x\n", j < 8 ? 'D' : 'A', j & 7, in_regs[j], out_regs[0][j], out_regs[1][j]);
+				for (int j = 0; j < A64_TM_SIZE; j++)
+					if (a64_tm_out[0][j] != a64_tm_out[1][j]) {
+						a64_msg("   memory differs at +%x: interp=%02x native=%02x\n", j, a64_tm_out[0][j], a64_tm_out[1][j]);
+						break;
+					}
+			}
+		}
+	}
+	popall_do_nothing = save_pdn;
+	put_long(0x14, save_vec);
+	put_long(0x1c, save_vec7);
+	a64_msg("A64 SELFTEST div0: %d cases, %d failures\n", cases, fails);
+	return fails;
+}
+
+/*
+ * The interpreter can only take an exception once the CPU has been set up, which
+ * is after build_comp(): so this part of the selftest runs from the first
+ * compile_block().  It borrows the machine for a moment and gives everything back.
+ */
+static void a64_selftest_late(void)
+{
+	static int done;
+	if (done || !getenv("PUAE_A64_SELFTEST"))
+		return;
+	done = 1;
+	uae_u8 *code = (uae_u8 *)mmap(NULL, 65536, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (code == (uae_u8 *)MAP_FAILED)
+		return;
+	struct regstruct saved_regs = regs;
+	uae_u32 saved_cznv = regflags.cznv, saved_x = regflags.x;
+	uae_u8 *saved_target = get_target_noopt();
+	uae_u8 *saved_pc_p = comp_pc_p;
+	static uae_u8 mem_save[A64_TM_SIZE];
+	memcpy(mem_save, (uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, A64_TM_SIZE);
+	a64_selftest_div0(code);
+	memcpy((uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, mem_save, A64_TM_SIZE);
+	regs = saved_regs;
+	regflags.cznv = saved_cznv;
+	regflags.x = saved_x;
+	comp_pc_p = saved_pc_p;
+	set_target(saved_target);
+	munmap(code, 65536);
 }
 
 static void a64_selftest(void)
@@ -586,6 +770,8 @@ static void a64_selftest(void)
 				a64_msg("A64 SELFTEST: %04x is illegal for the interpreter but has a translation\n", real);
 			continue;
 		}
+		if (table68k[op].mnemo == i_TRAPcc || table68k[op].mnemo == i_TRAPV)
+			continue;   /* they take an exception: tested by a64_selftest_div0() */
 		if (table68k[op].mnemo == i_Bcc || table68k[op].mnemo == i_DBcc || table68k[op].mnemo == i_RTS ||
 				table68k[op].mnemo == i_BSR || table68k[op].mnemo == i_JSR || table68k[op].mnemo == i_JMP || table68k[op].mnemo == i_RTD) {
 			/* these end the block, so they cannot be compared one by one; at least
@@ -626,23 +812,41 @@ static void a64_selftest(void)
 						in_regs[k] = 0x10100 + (a64_rnd() & 0x3ff0);
 					for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = a64_rnd();
 				}
+				if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS || tid->mnemo == i_DIVL) {
+					/* a zero divisor is exception 5, out of the translated code: keep it out */
+					for (int k = 0; k < 8; k++) in_regs[k] |= 1;
+					if (memop) for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] |= 1;
+				}
+				if (tid->mnemo == i_CHK) {
+					/* out of bounds is exception 6, out of the translated code: keep it in bounds */
+					if (tid->smode == Dreg) in_regs[real & 7] = 0x00007fff;
+					if (memop) for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = 0x7f;
+				}
+				if (tid->mnemo == i_CAS && (a64_rnd() & 1)) {
+					/* compare equal: Dc = D0, Du = D1, the memory is all zero */
+					in_regs[0] = 0;
+					if (memop) for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = 0;
+				}
 				in_cznv = a64_rnd() & 0xC101;
 				if (tid->smode == Dreg && (tid->mnemo == i_ASL || tid->mnemo == i_ASR || tid->mnemo == i_LSL ||
 						tid->mnemo == i_LSR || tid->mnemo == i_ROL || tid->mnemo == i_ROR)) {
-					/* a shift count of 0 is not handled like the 68k does (C/X), as in the x86 JIT:
-					 * keep it out of the comparison */
+					/* every eighth case: a shift count of 0 (C cleared, X unchanged) */
 					int cr = (real >> 9) & 7;
-					if ((in_regs[cr] & 63) == 0)
-						in_regs[cr] |= 1 + (a64_rnd() & 31);
+					if ((a64_rnd() & 7) == 0)
+						in_regs[cr] &= ~63;
 				}
 				in_x = a64_rnd() & 1;
 				uae_u32 rimm = a64_rnd_value();
 				buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
+				if (tid->mnemo == i_CAS) { buf[2] = 0; buf[3] = 0x40; }   /* Dc = D0, Du = D1 */
+				if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) buf[3] |= 1;
+				if (tid->mnemo == i_CHK && tid->smode == imm) { buf[2] = 0x7f; buf[3] = 0xff; if (tid->size == sz_long) { buf[4] = 0xff; buf[5] = 0xff; } }
 				/* extension words that hold an address / displacement must point into the test memory */
 				int didx = -1;
 				if (tid->dmode == Ad16 || tid->dmode == absw || tid->dmode == absl || tid->dmode == Ad8r || tid->dmode == PC16 || tid->dmode == PC8r) {
 					int off = 2;
-					if (tid->smode == imm) off += (tid->size == sz_long) ? 4 : 2;
+					if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL) off += 2;   /* the extension word of MULL comes first */
+					else if (tid->smode == imm) off += (tid->size == sz_long) ? 4 : 2;
 					else if (tid->smode == imm0 || tid->smode == imm1 || tid->smode == Ad16 || tid->smode == absw || tid->smode == Ad8r || tid->smode == PC16 || tid->smode == PC8r) off += 2;
 					else if (tid->smode == imm2 || tid->smode == absl) off += 4;
 					if (tid->dmode == Ad8r || tid->dmode == PC8r) {
@@ -686,6 +890,7 @@ static void a64_selftest(void)
 					uae_u32 a = 0x10100 + (a64_rnd() & 0x3ff0);
 					buf[2] = a >> 24; buf[3] = a >> 16; buf[4] = a >> 8; buf[5] = a;
 				}
+				if (tid->mnemo == i_CHK) in_regs[(real >> 9) & 7] = a64_rnd() & 0xff;   /* after the index registers were chosen */
 				uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
 				bool compfail = false;
 

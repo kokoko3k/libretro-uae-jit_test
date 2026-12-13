@@ -444,6 +444,23 @@ DECLARE(zero_extend_8_rr(W4 d, R1 s));
 DECLARE(imul_64_32(RW4 d, RW4 s));
 DECLARE(mul_64_32(RW4 d, RW4 s));
 DECLARE(imul_32_32(RW4 d, R4 s));
+#ifdef CPU_arm64
+DECLARE(shift1_w(RW4 d, IMM kind));
+DECLARE(duplicate_carry_cnt(RR4 cnt));
+DECLARE(clear_carry_cnt0(RR4 cnt));
+DECLARE(bcd_rr(RW1 d, R1 s, W4 t1, W4 t2, W4 t3, W4 t4, IMM mode));
+DECLARE(divl_rr(RW4 dq, int dr, R4 s, W4 t1, W4 t2, IMM mode));
+DECLARE(mull_rr(RW4 dl, R4 s, int dh, IMM mode));
+DECLARE(move_to_ccr(R4 s));
+DECLARE(asl_rr(RW4 d, R4 c, W4 t1, W4 t2, IMM bits));
+DECLARE(asl_ri(RW4 d, IMM n, W4 t1, W4 t2, IMM bits));
+DECLARE(rox_rr(RW4 d, R4 c, W4 t1, W4 t2, IMM mode));
+DECLARE(rox_ri(RW4 d, IMM n, IMM mode));
+DECLARE(divu_w_rrr(RW4 d, R4 s, W4 t));
+DECLARE(divs_w_rrr(RW4 d, R4 s, W4 t));
+extern void a64_div_zero_exit(uae_u32 opcode, int src, uae_u32 pc_off, int bits);
+extern void a64_chk_exit(uae_u32 opcode, int dst, int src, uae_u32 pc_off, int bits);
+#endif
 DECLARE(mov_b_rr(W1 d, R1 s));
 DECLARE(mov_w_rr(W2 d, R2 s));
 #ifdef CPU_arm64

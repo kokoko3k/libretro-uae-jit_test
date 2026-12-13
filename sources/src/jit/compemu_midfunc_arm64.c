@@ -680,6 +680,233 @@ MIDFUNC(2,imul_32_32,(RW4 d, RR4 s))
 	unlock2(s);
 }
 
+MIDFUNC(2,shift1_w,(RW4 d, IMM kind))
+{
+	CLOBBER_SHLL;
+	d=rmw(d,4,4);
+	a64_shift1_w(d,kind);
+	unlock2(d);
+}
+
+/* dr = register of the remainder (and of the high half of the dividend), or -1: the same as dq */
+MIDFUNC(6,divl_rr,(RW4 dq, int dr, R4 s, W4 t1, W4 t2, IMM mode))
+{
+	CLOBBER_TEST;
+	s=readreg(s,4);
+	dq=rmw(dq,4,4);
+	if (dr >= 0)
+		dr=rmw(dr,4,4);
+	else
+		dr=dq;
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	a64_divl(dq,dr,s,t1,t2,mode);
+	unlock2(t1);
+	unlock2(t2);
+	if (dr != dq)
+		unlock2(dr);
+	unlock2(dq);
+	unlock2(s);
+}
+
+/* ABCD/SBCD/NBCD (mode 0/1/2); reads X from FLAGX, needs the flags live */
+MIDFUNC(7,bcd_rr,(RW1 d, R1 s, W4 t1, W4 t2, W4 t3, W4 t4, IMM mode))
+{
+	CLOBBER_TEST;
+	int x=readreg(FLAGX,4);
+	s=readreg(s,1);
+	d=rmw(d,1,1);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	t3=writereg(t3,4);
+	t4=writereg(t4,4);
+	a64_bcd(d,s,x,t1,t2,t3,t4,mode);
+	unlock2(t1);
+	unlock2(t2);
+	unlock2(t3);
+	unlock2(t4);
+	unlock2(d);
+	unlock2(s);
+	unlock2(x);
+}
+
+/* dh = register of the high half (a 64 bit result) or -1; mode: bit 0 = signed, bit 1 = 64 bit result */
+MIDFUNC(4,mull_rr,(RW4 dl, R4 s, int dh, IMM mode))
+{
+	CLOBBER_TEST;
+	s=readreg(s,4);
+	dl=rmw(dl,4,4);
+	if (dh >= 0)
+		dh=writereg(dh,4);
+	a64_mull(dl,s,dh,mode & 1,(mode >> 1) & 1);
+	if (dh >= 0)
+		unlock2(dh);
+	unlock2(dl);
+	unlock2(s);
+}
+
+/* the flags and X are all replaced: nothing of the old ones has to be kept */
+MIDFUNC(1,move_to_ccr,(R4 s))
+{
+	s=readreg(s,4);
+	int x=writereg(FLAGX,4);
+	a64_move_to_ccr(s,x);
+	unlock2(s);
+	unlock2(x);
+}
+
+MIDFUNC(5,asl_rr,(RW4 d, R4 c, W4 t1, W4 t2, IMM bits))
+{
+	CLOBBER_SHLL;
+	c=readreg(c,4);
+	d=rmw(d,4,4);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	a64_asl(d,c,t1,t2,bits,0);
+	unlock2(d);
+	unlock2(c);
+	unlock2(t1);
+	unlock2(t2);
+}
+
+MIDFUNC(5,asl_ri,(RW4 d, IMM n, W4 t1, W4 t2, IMM bits))
+{
+	CLOBBER_SHLL;
+	d=rmw(d,4,4);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	a64_asl(d,-1,t1,t2,bits,n);
+	unlock2(d);
+	unlock2(t1);
+	unlock2(t2);
+}
+
+/* ROXL/ROXR: mode = bits | left<<8 */
+MIDFUNC(5,rox_rr,(RW4 d, R4 c, W4 t1, W4 t2, IMM mode))
+{
+	CLOBBER_ADC;
+	c=readreg(c,4);
+	d=rmw(d,4,4);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	a64_rox(d,c,t1,t2,mode & 255,mode >> 8,0);
+	unlock2(d);
+	unlock2(c);
+	unlock2(t1);
+	unlock2(t2);
+}
+
+MIDFUNC(3,rox_ri,(RW4 d, IMM n, IMM mode))
+{
+	CLOBBER_ADC;
+	d=rmw(d,4,4);
+	a64_rox(d,-1,0,0,mode & 255,mode >> 8,n);
+	unlock2(d);
+}
+
+MIDFUNC(3,divu_w_rrr,(RW4 d, R4 s, W4 t))
+{
+	CLOBBER_TEST;
+	d=rmw(d,4,4);
+	s=readreg(s,4);
+	t=writereg(t,4);
+	a64_div_w(d,s,t,0);
+	unlock2(d);
+	unlock2(s);
+	unlock2(t);
+}
+
+MIDFUNC(3,divs_w_rrr,(RW4 d, R4 s, W4 t))
+{
+	CLOBBER_TEST;
+	d=rmw(d,4,4);
+	s=readreg(s,4);
+	t=writereg(t,4);
+	a64_div_w(d,s,t,1);
+	unlock2(d);
+	unlock2(s);
+	unlock2(t);
+}
+
+/*
+ * Divisions: the divisor is checked before the division.  When it is zero
+ * the 68k takes exception 5, which the interpreter does: out of line (inline
+ * in the code but jumped over) the registers are written back, the
+ * interpreter runs the instruction and the block is left.  The register
+ * allocator state is restored afterwards, the fast path goes on with the
+ * registers it had.
+ */
+/*
+ * Leave the block through the interpreter: write back the registers, let the interpreter
+ * run the instruction (it takes the exception), and go on with the next block.  The
+ * code is emitted inline; the caller jumps over it.  The register allocator state
+ * is the one it was before, since this code never comes back to the translated code.
+ */
+static void a64_interp_stub(uae_u32 opcode, uae_u32 pc_off)
+{
+	bigstate save=live;
+	uae_u8 *save_comp_pc=(uae_u8*)comp_pc_p;
+	uae_s32 save_off=m68k_pc_offset;
+
+	flush(1);
+	raw_mov_l_ri(REG_PAR1,PTR_TO_UINT32(opcode));
+	raw_mov_q_ri(REG_PAR2,JITPTR &regs);
+	raw_mov_l_mi(VALUE_TO_PTR(&regs.pc_p),PTR_TO_UINT32(save_comp_pc+pc_off));
+	raw_call(VALUE_TO_PTR(cpufunctbl[opcode]));
+	raw_jmp(VALUE_TO_PTR(popall_do_nothing));
+	live=save;
+	comp_pc_p=save_comp_pc;
+	m68k_pc_offset=save_off;
+}
+
+void a64_div_zero_exit(uae_u32 opcode, int src, uae_u32 pc_off, int bits)
+{
+	uae_u32 *br;
+	int s;
+
+	if (isconst(src) && (bits == 32 ? live.state[src].val : (live.state[src].val & 0xffff)))
+		return;
+	s=readreg(src,4);
+	if (bits == 32)
+		a64_emit(0x2A0003E0 | (s << 16) | REG_WORK2);   /* mov w17,ws */
+	else if (bits == 8)
+		a64_emit(0x53001C00 | (s << 5) | REG_WORK2);    /* uxtb w17,ws */
+	else
+		a64_emit(0x53003C00 | (s << 5) | REG_WORK2);    /* uxth w17,ws */
+	unlock2(s);
+	br=(uae_u32*)get_target();
+	a64_emit(0x35000000 | REG_WORK2);                   /* cbnz w17,<fast path> */
+	a64_interp_stub(opcode,pc_off);
+	*br |= ((((uae_u32*)get_target() - br) & 0x7FFFF) << 5);
+}
+
+/*
+ * CHK: when dst < 0 or dst > src (signed, bits = 16 or 32) the interpreter takes
+ * exception 6; the flags are not touched otherwise.
+ */
+void a64_chk_exit(uae_u32 opcode, int dst, int src, uae_u32 pc_off, int bits)
+{
+	uae_u32 *br;
+	int d=readreg(dst,4);
+	int s=readreg(src,4);
+
+	if (bits == 32) {
+		a64_emit(0x93407C00 | (d << 5) | REG_WORK1);    /* sxtw x16,wd */
+		a64_emit(0x93407C00 | (s << 5) | REG_WORK2);    /* sxtw x17,ws */
+	} else {
+		a64_emit(0x93403C00 | (d << 5) | REG_WORK1);    /* sxth x16,wd */
+		a64_emit(0x93403C00 | (s << 5) | REG_WORK2);    /* sxth x17,ws */
+	}
+	unlock2(d);
+	unlock2(s);
+	a64_emit(0xCB000000 | (REG_WORK1 << 16) | (REG_WORK2 << 5) | REG_WORK2);   /* sub x17,x17,x16 : src - dst */
+	a64_emit(0xAA000000 | (REG_WORK1 << 16) | (REG_WORK2 << 5) | REG_WORK2);   /* orr x17,x17,x16 : bit 63 = dst < 0 or src < dst */
+	br=(uae_u32*)get_target();
+	a64_emit(0xB6F80000 | REG_WORK2);                   /* tbz x17,#63,<fast path> */
+	a64_interp_stub(opcode,pc_off);
+	*br |= ((((uae_u32*)get_target() - br) & 0x3FFF) << 5);
+}
+
 MIDFUNC(2,mul_32_32,(RW4 d, RR4 s))
 {
 	d=rmw(d,4,4);
@@ -1729,6 +1956,37 @@ MIDFUNC(0,duplicate_carry,(void))
 	evict(FLAGX);
 	make_flags_live_internal();
 	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem + (FLAGBIT_X >> 3), NATIVE_CC_CS); /* X lives at bit FLAGBIT_X of regflags.x */
+	log_vwrite(FLAGX);
+}
+
+/* a shift count (mod 64) of 0 clears C (the flags have to be live) */
+MIDFUNC(1,clear_carry_cnt0,(RR4 cnt))
+{
+	uae_u32 *br;
+	cnt=readreg(cnt,4);
+	a64_emit(0x12000000 | (0 << 16) | (5 << 10) | (cnt << 5) | REG_WORK2);   /* and w17,wcnt,#63 */
+	unlock2(cnt);
+	br=(uae_u32*)get_target();
+	a64_emit(0x35000000 | REG_WORK2);                                         /* cbnz w17,<skip> */
+	a64_emit(0xD53B4200 | REG_WORK1);                                         /* mrs x16,nzcv */
+	a64_emit(0xB3400000 | (35 << 16) | (31 << 5) | REG_WORK1);                /* bfi x16,xzr,#29,#1 : C = 0 */
+	a64_emit(0xD51B4200 | REG_WORK1);                                         /* msr nzcv,x16 */
+	*br |= ((((uae_u32*)get_target() - br) & 0x7FFFF) << 5);
+}
+
+/* X := C, unless the shift count (mod 64) is 0: then X stays */
+MIDFUNC(1,duplicate_carry_cnt,(RR4 cnt))
+{
+	uae_u32 *br;
+	evict(FLAGX);
+	make_flags_live_internal();
+	cnt=readreg(cnt,4);
+	a64_emit(0x12000000 | (0 << 16) | (5 << 10) | (cnt << 5) | REG_WORK2);   /* and w17,wcnt,#63 */
+	unlock2(cnt);
+	br=(uae_u32*)get_target();
+	a64_emit(0x34000000 | REG_WORK2);                                         /* cbz w17,<skip> */
+	COMPCALL(setcc_m)(JITPTR live.state[FLAGX].mem + (FLAGBIT_X >> 3), NATIVE_CC_CS);
+	*br |= ((((uae_u32*)get_target() - br) & 0x7FFFF) << 5);
 	log_vwrite(FLAGX);
 }
 

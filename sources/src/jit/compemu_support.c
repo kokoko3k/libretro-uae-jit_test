@@ -6085,6 +6085,7 @@ void compemu_reset(void)
 
 #ifdef CPU_arm64
 #include "compemu_native_arm64.c"
+#include "compemu_a64_extra.c"
 #endif
 
 void build_comp(void)
@@ -6177,6 +6178,17 @@ void build_comp(void)
 #ifdef NOFLAGS_SUPPORT
 	for (i = 0; nfctbl[i].handler; i++) {
 		nfcpufunctbl[nfctbl[i].opcode] = nfctbl[i].handler;
+	}
+#endif
+
+#ifdef CPU_arm64
+	/* handlers that only this back end has (compemu_a64_extra.c) */
+	for (i = 0; a64_extra_tbl[i].opcode < 65536; i++) {
+		int op = a64_extra_tbl[i].opcode;
+		prop[op].is_jump = (a64_extra_tbl[i].specific & 1);
+		prop[op].is_const_jump = (a64_extra_tbl[i].specific & 16);
+		prop[op].is_addx = (a64_extra_tbl[i].specific & 8);
+		compfunctbl[op] = nfcompfunctbl[op] = a64_extra_tbl[i].handler;
 	}
 #endif
 
@@ -6394,6 +6406,9 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 		uae_u8 *smc_jmp, *smc_body;
 
 		compile_count++;
+#ifdef CPU_arm64
+		a64_selftest_late();
+#endif
 		if (current_compile_p>=max_compile_start)
 			flush_icache_hard(0, 3);
 
