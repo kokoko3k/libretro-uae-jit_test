@@ -2209,6 +2209,34 @@ gen_opcode (unsigned long int opcode)
 	break;
 
      case i_CHK2:
+#ifdef GEN_A64_EXTRA
+	/* AArch64 only (see gen_a64_extra.sh): CHK2 out of bounds leaves the block through the interpreter */
+	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
+	start_brace();
+	comprintf("\tint lo=scratchie++;\n\tint hi=scratchie++;\n\tint a2=scratchie++;\n"
+		  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint rg=(extra>>12)&15;\n");
+	switch (curi->size) {
+	 case sz_byte:
+	    comprintf("\treadbyte(dsta,lo,scratchie);\n\tsign_extend_8_rr(lo,lo);\n"
+		      "\tlea_l_brr(a2,dsta,1);\n\treadbyte(a2,hi,scratchie);\n\tsign_extend_8_rr(hi,hi);\n");
+	    comprintf("\tint mode=(extra&0x8000)?0:1;\n");
+	    break;
+	 case sz_word:
+	    comprintf("\treadword(dsta,lo,scratchie);\n\tsign_extend_16_rr(lo,lo);\n"
+		      "\tlea_l_brr(a2,dsta,2);\n\treadword(a2,hi,scratchie);\n\tsign_extend_16_rr(hi,hi);\n");
+	    comprintf("\tint mode=(extra&0x8000)?0:2;\n");
+	    break;
+	 default:
+	    comprintf("\treadlong(dsta,lo,scratchie);\n"
+		      "\tlea_l_brr(a2,dsta,4);\n\treadlong(a2,hi,scratchie);\n");
+	    comprintf("\tint mode=0;\n");
+	    break;
+	}
+	comprintf("\tmake_flags_live();\n\tchk2_rr(rg,lo,hi,t1,t2,mode);\n\tlive_flags();\n");
+	comprintf("\tif (extra&0x800) a64_div_zero_exit(opcode,t2,m68k_pc_offset_thisinst,8);\n");
+	break;
+#endif
 	isjump;
 	failure;
 	break;
@@ -3047,6 +3075,32 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_CAS2:
+#ifdef GEN_A64_EXTRA
+	/* AArch64 only (see gen_a64_extra.sh): not atomic; the memory is rewritten with its old
+	   values when the compare fails.  The flags are the ones of the compare that decides. */
+	comprintf("\tuae_u32 extra=%s;\n",gen_nextilong());
+	comprintf("\tint rn1=(extra>>28)&15;\n\tint rn2=(extra>>12)&15;\n"
+		  "\tint dc1=(extra>>16)&7;\n\tint dc2=extra&7;\n"
+		  "\tint du1=(extra>>22)&7;\n\tint du2=(extra>>6)&7;\n");
+	start_brace();
+	comprintf("\tint d1=scratchie++;\n\tint d2=scratchie++;\n\tint tx=scratchie++;\n\tint ty=scratchie++;\n"
+		  "\tint n1=scratchie++;\n\tint n2=scratchie++;\n");
+	{
+	    const char *sz = curi->size == sz_word ? "w" : "l";
+	    comprintf("\tread%s(rn1,d1,scratchie);\n\tread%s(rn2,d2,scratchie);\n",
+		      curi->size == sz_word ? "word" : "long", curi->size == sz_word ? "word" : "long");
+	    comprintf("\tstart_needflags();\n\tcmp_%s(d1,dc1);\n\tlive_flags();\n\tend_needflags();\n\tmake_flags_live();\n", sz);
+	    comprintf("\tmov_l_rr(tx,d1);\n\tcmov_l_rr(tx,d2,4);\n\tmov_l_rr(ty,dc1);\n\tcmov_l_rr(ty,dc2,4);\n");
+	    comprintf("\tstart_needflags();\n\tcmp_%s(tx,ty);\n\tlive_flags();\n\tend_needflags();\n\tmake_flags_live();\n", sz);
+	    comprintf("\tmov_l_rr(n1,d1);\n\tcmov_l_rr(n1,du1,4);\n\tmov_l_rr(n2,d2);\n\tcmov_l_rr(n2,du2,4);\n");
+	    comprintf("\twrite%s(rn1,n1,scratchie);\n\twrite%s(rn2,n2,scratchie);\n",
+		      curi->size == sz_word ? "word" : "long", curi->size == sz_word ? "word" : "long");
+	    /* the interpreter puts the old memory values into Du2 and Du1 (not Dc), when the compare fails */
+	    comprintf("\tmov_l_rr(n2,du2);\n\tmov_%s_rr(n2,d2);\n\tcmov_l_rr(du2,n2,5);\n", sz);
+	    comprintf("\tmov_l_rr(n1,du1);\n\tmov_%s_rr(n1,d1);\n\tcmov_l_rr(du1,n1,5);\n", sz);
+	}
+	break;
+#endif
 	failure;
 	break;
      case i_MOVES:		/* ignore DFC and SFC because we have no MMU */
@@ -3149,6 +3203,36 @@ gen_opcode (unsigned long int opcode)
      case i_BFFFO:
      case i_BFSET:
      case i_BFINS:
+#ifdef GEN_A64_EXTRA
+	/* AArch64 only (see gen_a64_extra.sh): a data register, or memory with an immediate offset and
+	   width; the register offset/width forms in memory run in the interpreter */
+	{
+	    int kind = curi->mnemo == i_BFTST ? 0 : curi->mnemo == i_BFEXTU ? 1 : curi->mnemo == i_BFEXTS ? 2 :
+		       curi->mnemo == i_BFFFO ? 3 : curi->mnemo == i_BFCHG ? 4 : curi->mnemo == i_BFCLR ? 5 :
+		       curi->mnemo == i_BFSET ? 6 : 7;
+	    mayfail;
+	    if (curi->dmode==Dreg) {
+		comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
+		genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
+		start_brace();
+		comprintf("\tint o=scratchie++;\n\tint w=scratchie++;\n"
+			  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint t4=scratchie++;\n"
+			  "\tint dd=%s;\n", (kind>=1 && kind<=3) || kind==7 ? "(extra>>12)&7" : "-1");
+		comprintf("\tif (extra&0x800) o=(extra>>6)&7; else mov_l_ri(o,(extra>>6)&0x1f);\n"
+			  "\tif (extra&0x20) w=extra&7; else mov_l_ri(w,extra&0x1f);\n");
+		comprintf("\tdont_care_flags();\n\tbf_reg(%d,dst,o,w,dd,t1,t2,t3,t4);\n\tlive_flags();\n", kind);
+	    }
+	    else {
+		comprintf("\tuae_u16 extra=comp_get_iword(m68k_pc_offset);\n"
+			  "\tif (extra&0x820) { FAIL(1); return 0; }\n"
+			  "\tm68k_pc_offset+=2;\n");
+		genamode (curi->dmode, "dstreg", sz_long, "dst", 0, 0);
+		start_brace();
+		comprintf("\tdont_care_flags();\n\ta64_bf_mem(%d,extra,dsta,scratchie);\n", kind);
+	    }
+	    break;
+	}
+#endif
 	failure;
 	break;
      case i_PACK:

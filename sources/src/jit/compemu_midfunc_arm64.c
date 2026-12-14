@@ -730,6 +730,73 @@ MIDFUNC(7,bcd_rr,(RW1 d, R1 s, W4 t1, W4 t2, W4 t3, W4 t4, IMM mode))
 	unlock2(x);
 }
 
+/* CHK2/CMP2 flags; t2 = 1 when within the bounds */
+MIDFUNC(6,chk2_rr,(R4 r, R4 lo, R4 hi, W4 t1, W4 t2, IMM mode))
+{
+	CLOBBER_TEST;
+	r=readreg(r,4);
+	lo=readreg(lo,4);
+	hi=readreg(hi,4);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	a64_chk2(r,lo,hi,t1,t2,mode);
+	unlock2(t1);
+	unlock2(t2);
+	unlock2(hi);
+	unlock2(lo);
+	unlock2(r);
+}
+
+/* bit field in a data register (see a64_bf_reg); dd = -1 when the kind does not use it */
+MIDFUNC(9,bf_reg,(IMM kind, RW4 d, R4 o, R4 w, int dd, W4 t1, W4 t2, W4 t3, W4 t4))
+{
+	CLOBBER_TEST;
+	if (kind >= 4)
+		d=rmw(d,4,4);
+	else
+		d=readreg(d,4);
+	o=readreg(o,4);
+	w=readreg(w,4);
+	if (kind == 7)
+		dd=readreg(dd,4);
+	else if (kind >= 1 && kind <= 3)
+		dd=rmw(dd,4,4);
+	t1=writereg(t1,4);
+	t2=writereg(t2,4);
+	t3=writereg(t3,4);
+	t4=writereg(t4,4);
+	a64_bf_reg(kind,d,o,w,dd,t1,t2,t3,t4);
+	unlock2(t4);
+	unlock2(t3);
+	unlock2(t2);
+	unlock2(t1);
+	if (kind >= 1 && kind <= 3 || kind == 7)
+		unlock2(dd);
+	unlock2(w);
+	unlock2(o);
+	unlock2(d);
+}
+
+MIDFUNC(2,bf_flags,(R4 res, R4 f))
+{
+	CLOBBER_TEST;
+	res=readreg(res,4);
+	f=readreg(f,4);
+	a64_bf_flags(res,f);
+	unlock2(f);
+	unlock2(res);
+}
+
+MIDFUNC(4,bf_ffo,(RW4 dd, R4 f, IMM width, IMM offset))
+{
+	CLOBBER_TEST;
+	f=readreg(f,4);
+	dd=rmw(dd,4,4);
+	a64_bf_ffo(dd,f,width,offset);
+	unlock2(dd);
+	unlock2(f);
+}
+
 /* dh = register of the high half (a 64 bit result) or -1; mode: bit 0 = signed, bit 1 = 64 bit result */
 MIDFUNC(4,mull_rr,(RW4 dl, R4 s, int dh, IMM mode))
 {

@@ -35,6 +35,12 @@ static bool a64_native_enabled(int opcode)
 {
 	if (getenv("PUAE_A64_NO_NATIVE"))
 		return false;
+	if (getenv("PUAE_A64_SKIP")) {   /* test aid: do not translate the opcodes in lo-hi (hex) */
+		unsigned lo = 0, hi = 0;
+		sscanf(getenv("PUAE_A64_SKIP"), "%x-%x", &lo, &hi);
+		if ((unsigned)opcode >= lo && (unsigned)opcode <= hi)
+			return false;
+	}
 	if (getenv("PUAE_A64_ALL"))      /* test aid: translate everything the generic JIT can */
 		return true;
 	const struct instr *id = &table68k[opcode];
@@ -96,6 +102,21 @@ static bool a64_native_enabled(int opcode)
 			return true;
 		if (id->mnemo == i_CAS && (id->dmode == Aind || id->dmode == Aipi || id->dmode == Apdi || id->dmode == Ad16 ||
 				id->dmode == Ad8r || id->dmode == absw || id->dmode == absl))
+			return true;
+		if (id->mnemo == i_CHK2 && (id->dmode == Aind || id->dmode == Ad16 || id->dmode == Ad8r || id->dmode == absw ||
+				id->dmode == absl || id->dmode == PC16 || id->dmode == PC8r))
+			return true;
+		if (id->mnemo == i_BFTST || id->mnemo == i_BFEXTU || id->mnemo == i_BFCHG || id->mnemo == i_BFEXTS ||
+				id->mnemo == i_BFCLR || id->mnemo == i_BFFFO || id->mnemo == i_BFSET || id->mnemo == i_BFINS) {
+			/* a data register, or memory (an immediate offset and width: the others run in the interpreter) */
+			if (id->dmode == Dreg)
+				return true;
+			if (id->dmode == Aind || id->dmode == Ad16 || id->dmode == Ad8r || id->dmode == absw || id->dmode == absl ||
+					((id->mnemo == i_BFTST || id->mnemo == i_BFEXTU || id->mnemo == i_BFEXTS || id->mnemo == i_BFFFO) &&
+					 (id->dmode == PC16 || id->dmode == PC8r)))
+				return true;
+		}
+		if (id->mnemo == i_CAS2)
 			return true;
 		if (id->mnemo == i_PACK || id->mnemo == i_UNPK)
 			return true;
@@ -602,6 +623,134 @@ static void a64_probe(void)
 }
 
 /*
+ * Bit fields in memory with an immediate offset and width (the interpreter does the other ones):
+ * the same reads, masks and writes as get_bitfield()/put_bitfield() in newcpu.c, with the
+ * constants worked out here, when the block is compiled.
+ * kind: 0 TST, 1 EXTU, 2 EXTS, 3 FFO, 4 CHG, 5 CLR, 6 SET, 7 INS; dsta = register with the address,
+ * sc = first free scratch register.
+ */
+static void a64_bf_mem(int kind, uae_u32 extra, int dsta, int sc)
+{
+	int offset = (extra >> 6) & 0x1f;
+	int width = (((int)(extra & 0xffff) - 1) & 0x1f) + 1;
+	int dd = (extra >> 12) & 7;
+	uae_u32 mask = 0xffffffffu << (32 - width);
+	int o = offset & 7;
+	int n = (o + width + 7) >> 3;
+	int a = sc++, t0 = sc++, t1 = sc++, res = sc++, bd0 = sc++, bd1 = sc++, f = sc++, tmp = sc++;
+
+	lea_l_brr(a, dsta, offset >> 3);
+	switch (n) {
+	case 1:
+		readbyte(a, t0, tmp); zero_extend_8_rr(t0, t0);
+		mov_l_rr(res, t0); shll_l_ri(res, 24 + o);
+		mov_l_rr(bd0, t0); and_l_ri(bd0, ~(mask >> (24 + o)));
+		break;
+	case 2:
+		readword(a, t0, tmp); zero_extend_16_rr(t0, t0);
+		mov_l_rr(res, t0); shll_l_ri(res, 16 + o);
+		mov_l_rr(bd0, t0); and_l_ri(bd0, ~(mask >> (16 + o)));
+		break;
+	case 3:
+		readword(a, t0, tmp); zero_extend_16_rr(t0, t0);
+		mov_l_rr(res, t0); shll_l_ri(res, 16 + o);
+		mov_l_rr(bd0, t0); and_l_ri(bd0, ~(mask >> (16 + o)));
+		lea_l_brr(tmp, a, 2);
+		readbyte(tmp, t1, f); zero_extend_8_rr(t1, t1);
+		mov_l_rr(f, t1); shll_l_ri(f, 8 + o); or_l(res, f);
+		mov_l_rr(bd1, t1); and_l_ri(bd1, ~(mask >> (8 + o)));
+		break;
+	case 4:
+		readlong(a, t0, tmp);
+		mov_l_rr(res, t0); if (o) shll_l_ri(res, o);
+		mov_l_rr(bd0, t0); and_l_ri(bd0, ~(mask >> o));
+		break;
+	default:
+		readlong(a, t0, tmp);
+		mov_l_rr(res, t0); if (o) shll_l_ri(res, o);
+		mov_l_rr(bd0, t0); and_l_ri(bd0, ~(mask >> o));
+		lea_l_brr(tmp, a, 4);
+		readbyte(tmp, t1, f); zero_extend_8_rr(t1, t1);
+		mov_l_rr(f, t1); shrl_l_ri(f, 8 - o); or_l(res, f);
+		mov_l_rr(bd1, t1); and_l_ri(bd1, ~(mask << (8 - o)));
+		break;
+	}
+	/* the field, right aligned */
+	if (kind == 2) {
+		mov_l_rr(f, res);
+		if (32 - width) shra_l_ri(f, 32 - width);
+	} else {
+		mov_l_rr(f, res);
+		if (32 - width) shrl_l_ri(f, 32 - width);
+	}
+	if (kind != 7) {
+		/* the flags are computed from the unsigned field, as the interpreter does */
+		if (kind == 2) {
+			mov_l_rr(t0, res);
+			if (32 - width) shrl_l_ri(t0, 32 - width);
+			bf_flags(res, t0);
+		} else
+			bf_flags(res, f);
+		live_flags();
+	}
+	switch (kind) {
+	case 1: case 2:
+		mov_l_rr(dd, f);
+		return;
+	case 3:
+		bf_ffo(dd, f, width, offset);
+		return;
+	case 0:
+		return;
+	}
+	/* CHG / CLR / SET / INS: the new field value goes back */
+	{
+		uae_u32 m = 0xffffffffu >> (32 - width);
+		int nf = t0, v = res, a2 = t1, offset2 = o + width;
+		if (kind == 4) {
+			mov_l_rr(nf, f); mov_l_ri(tmp, m); xor_l(nf, tmp);
+		} else if (kind == 5) {
+			mov_l_ri(nf, 0);
+		} else if (kind == 6) {
+			mov_l_ri(nf, m);
+		} else {
+			mov_l_rr(nf, dd); and_l_ri(nf, m);
+			mov_l_rr(tmp, nf);
+			if (32 - width) shll_l_ri(tmp, 32 - width);
+			start_needflags(); test_l_rr(tmp, tmp); live_flags(); end_needflags();
+		}
+		switch ((offset2 + 7) >> 3) {
+		case 1:
+			mov_l_rr(v, nf); shll_l_ri(v, 8 - offset2); or_l(v, bd0);
+			writebyte(a, v, tmp);
+			break;
+		case 2:
+			mov_l_rr(v, nf); shll_l_ri(v, 16 - offset2); or_l(v, bd0);
+			writeword(a, v, tmp);
+			break;
+		case 3:
+			mov_l_rr(v, nf); shrl_l_ri(v, offset2 - 16); or_l(v, bd0);
+			writeword(a, v, tmp);
+			mov_l_rr(v, nf); shll_l_ri(v, 24 - offset2); or_l(v, bd1);
+			lea_l_brr(a2, a, 2);
+			writebyte(a2, v, tmp);
+			break;
+		case 4:
+			mov_l_rr(v, nf); shll_l_ri(v, 32 - offset2); or_l(v, bd0);
+			writelong(a, v, tmp);
+			break;
+		default:
+			mov_l_rr(v, nf); shrl_l_ri(v, offset2 - 32); or_l(v, bd0);
+			writelong(a, v, tmp);
+			mov_l_rr(v, nf); shll_l_ri(v, 40 - offset2); or_l(v, bd1);
+			lea_l_brr(a2, a, 4);
+			writebyte(a2, v, tmp);
+			break;
+		}
+	}
+}
+
+/*
  * DIVU.W / DIVS.W with a zero divisor: the translation leaves the block through
  * the interpreter, which takes exception 5.  Compare registers, PC and the
  * exception frame in memory with what the interpreter alone does.
@@ -628,12 +777,12 @@ static int a64_selftest_div0(uae_u8 *code)
 		a64_msg("A64 SELFTEST div0: interpreter not set up\n");
 		return 1;
 	}
-	for (int k = 0; k < 16; k++) {
+	for (int k = 0; k < 17; k++) {
 		/* DIVU/DIVS D1,D0 and DIVU/DIVS (A1),D0; DIVL.L D1,D0 and (A1),D0; CHK.W and CHK.L D1,D0;
 		 * TRAPcc (always, never, with the condition true and false; with an operand) and TRAPV, V set and clear */
-		static const uae_u16 ops[16] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c51, 0x4181, 0x4101,
-		                                 0x50fc, 0x51fc, 0x56fc, 0x57fc, 0x50fa, 0x50fb, 0x4e76, 0x4e76 };
-		static const uae_u32 flg[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
+		static const uae_u16 ops[17] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c51, 0x4181, 0x4101,
+		                                 0x50fc, 0x51fc, 0x56fc, 0x57fc, 0x50fa, 0x50fb, 0x4e76, 0x4e76, 0x02d1 };
+		static const uae_u32 flg[17] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0 };
 		uae_u32 real = ops[k];
 		for (int c = 0; c < 8; c++) {
 			uae_u32 in_regs[16];
@@ -753,7 +902,9 @@ static void a64_selftest(void)
 	uae_u32 saved_cznv = regflags.cznv, saved_x = regflags.x;
 	uae_u8 *saved_target = get_target_noopt();
 	int ops = 0, cases = 0, fails = 0, shown = 0;
-	const int CASES_PER_OP = 8;
+	int CASES_PER_OP = 8;
+	if (getenv("PUAE_A64_SELFTEST_CASES"))
+		CASES_PER_OP = atoi(getenv("PUAE_A64_SELFTEST_CASES"));
 
 	int branch_compiled = 0;
 	uae_u32 st_lo = 0, st_hi = 65535;
@@ -838,7 +989,31 @@ static void a64_selftest(void)
 				in_x = a64_rnd() & 1;
 				uae_u32 rimm = a64_rnd_value();
 				buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
-				if (tid->mnemo == i_CAS) { buf[2] = 0; buf[3] = 0x40; }   /* Dc = D0, Du = D1 */
+				if (tid->mnemo == i_CAS) { buf[2] = 0; buf[3] = 0x40; }
+				if (tid->mnemo == i_CAS2) {
+					/* (A0),(A1): Dc1=D2 Dc2=D3 Du1=D4 Du2=D5; the memory equals Dc1 and/or Dc2 in some cases */
+					uae_u32 ext = (8u << 28) | (2 << 16) | (4 << 22) | (9 << 12) | (5 << 6) | 3;
+					buf[2] = ext >> 24; buf[3] = ext >> 16; buf[4] = ext >> 8; buf[5] = ext;
+					in_regs[8] = 0x10100 + 0x40;
+					in_regs[9] = 0x10100 + 0x80;
+					int eq = a64_rnd() & 3;
+					for (int k = 0; k < A64_TM_SIZE; k++) a64_tm_ref[k] = a64_rnd();
+					int o1 = in_regs[8] - A64_TM_BASE, o2 = in_regs[9] - A64_TM_BASE;
+					uae_u32 v1 = in_regs[2], v2 = in_regs[3];
+					if (tid->size == sz_word) { v1 <<= 16; v2 <<= 16; }
+					if (eq & 1) for (int k = 0; k < (tid->size == sz_word ? 2 : 4); k++) a64_tm_ref[o1 + k] = v1 >> (24 - 8 * k);
+					if (eq & 2) for (int k = 0; k < (tid->size == sz_word ? 2 : 4); k++) a64_tm_ref[o2 + k] = v2 >> (24 - 8 * k);
+				}
+
+				if (tid->mnemo == i_CHK2) buf[2] &= ~0x08;   /* CMP2: no exception */
+				if (tid->mnemo >= i_BFTST && tid->mnemo <= i_BFINS && tid->dmode != Dreg && (c & 1)) {
+					buf[2] &= ~0x08; buf[3] &= ~0x20;   /* immediate offset and width: the translated form */
+				}
+				if (tid->mnemo >= i_BFTST && tid->mnemo <= i_BFINS && tid->dmode != Dreg) {
+					/* a register offset stays near the test memory (the interpreter would read anywhere) */
+					int orf = (((buf[2] << 8) | buf[3]) >> 6) & 7;
+					in_regs[orf] = (in_regs[orf] & 0x3f) - 0x10;
+				}   /* Dc = D0, Du = D1 */
 				if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) buf[3] |= 1;
 				if (tid->mnemo == i_CHK && tid->smode == imm) { buf[2] = 0x7f; buf[3] = 0xff; if (tid->size == sz_long) { buf[4] = 0xff; buf[5] = 0xff; } }
 				/* extension words that hold an address / displacement must point into the test memory */
@@ -894,6 +1069,8 @@ static void a64_selftest(void)
 				uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
 				bool compfail = false;
 
+				if (st_trace)
+					a64_msg("A64 case op=%04x v=%d c=%d ext=%02x%02x%02x%02x A0=%08x A6=%08x D0=%08x\n", real, variant, c, buf[2], buf[3], buf[4], buf[5], in_regs[8], in_regs[14], in_regs[0]);
 				for (int pass = 0; pass < 2; pass++) {
 					if (memop) memcpy((uae_u8 *)NATMEM_OFFSET + A64_TM_BASE, a64_tm_ref, A64_TM_SIZE);
 					for (int k = 0; k < 16; k++) regs.regs[k] = in_regs[k];

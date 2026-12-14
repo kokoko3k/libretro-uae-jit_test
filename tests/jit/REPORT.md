@@ -104,8 +104,21 @@ Exception paths are tested by `a64_selftest_div0()` (runs from the first compile
 interpreter cannot take exceptions during build_comp).
 Still interpreted on purpose: system instructions (MOVE to/from SR, ANDI/ORI/EORI SR, RTE, RTR, TRAP,
 STOP, RESET, MOVEC, MOVE USP, BKPT, MOVES), FPU and MMU/040 opcodes.
-Still interpreted for now (rare 68020 instructions): CAS2, CHK2, BFxxx bit fields, CALLM/RTM.
+Also translated afterwards: CHK2/CMP2 (exception 6 through the interpreter), CAS2 (not atomic; the interpreter
+puts the old memory values into Du2/Du1 when the compare fails, so the translation does too) and the bit
+fields BFTST/BFEXTU/BFEXTS/BFFFO/BFCHG/BFCLR/BFSET/BFINS: in a data register with any offset/width, in memory
+only with an immediate offset and width (same reads/masks/writes as get_bitfield()/put_bitfield(), the
+constants worked out at compile time).  Bit fields in memory with the offset or width in a register run in the
+interpreter (that handler fails on purpose, FAIL(1)).
+Still interpreted: CALLM/RTM (68020 module instructions, not used on the Amiga) and MOVES (supervisor).
 `PUAE_A64_MISSING=1` lists the opcodes that are not translated.
-Selftest: 42402 opcodes, 678432 cases, 0 failures; mem/slow/fault/cc 0 failures; exception test 128 cases.
+Selftest: 42768 opcodes, 683059 cases, 0 failures; mem/slow/fault/cc 0 failures; exception test 136 cases.
+Test aids: PUAE_A64_SELFTEST_CASES=n (cases per opcode), PUAE_A64_SKIP=lo-hi (do not translate opcodes lo..hi, hex).
 Profiling note (earlier): the interpreter fallbacks were <1% of the host instructions per frame, so the
 speed gain of these translations is within noise; they matter for completeness.
+
+Speed note (2026-12-14): under qemu-user Lionheart runs ~13% slower with all these translations than at
+e78b03ed (121 -> 106 fps, 3 runs each, repeatable).  Skipping almost any single opcode group (PUAE_A64_SKIP)
+brings it back, even skipping Bcc makes it faster than before: under qemu the speed follows the amount/layout of
+generated code (qemu retranslates it), not the translated instructions.  Not confirmed on real hardware:
+compare puae2021 cores before/after on the RP5 before drawing conclusions.

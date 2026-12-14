@@ -902,6 +902,120 @@ static inline void a64_bcd(int d, int s, int x, int t1, int t2, int t3, int t4, 
 }
 
 /*
+ * CHK2/CMP2: r compared with the bounds lo, hi (already sign extended, 32 bit signed).
+ * mode: 1 = r is the low 8 bits, 2 = the low 16 bits (sign extended first), 0 = the whole register.
+ * Z = (r == lo || r == hi), C = (r < lo || r > hi); N and V are kept.
+ * On return t2 = 1 when r is within the bounds (C clear).
+ */
+static inline void a64_chk2(int r, int lo, int hi, int t1, int t2, int mode)
+{
+	if (mode == 1)
+		a64_emit(0x13001C00 | (r << 5) | REG_WORK1);                          /* sxtb w16,wr */
+	else if (mode == 2)
+		a64_emit(0x13003C00 | (r << 5) | REG_WORK1);                          /* sxth w16,wr */
+	else
+		a64_emit(0x2A0003E0 | (r << 16) | REG_WORK1);                         /* mov w16,wr */
+	a64_emit(0xD53B4200 | REG_WORK2);                                         /* mrs x17,nzcv : the old flags */
+	a64_emit(0x6B00001F | (lo << 16) | (REG_WORK1 << 5));                     /* cmp w16,wlo */
+	a64_emit(0x1A9F07E0 | (1 << 12) | t1);                                    /* cset wt1,eq */
+	a64_emit(0x1A9F07E0 | (10 << 12) | t2);                                   /* cset wt2,lt */
+	a64_emit(0x6B00001F | (hi << 16) | (REG_WORK1 << 5));                     /* cmp w16,whi */
+	a64_emit(0x1A9F07E0 | (1 << 12) | REG_WORK1);                             /* cset w16,eq */
+	a64_emit(0x2A000000 | (REG_WORK1 << 16) | (t1 << 5) | t1);                /* orr wt1,wt1,w16 : Z */
+	a64_emit(0x1A9F07E0 | (13 << 12) | REG_WORK1);                            /* cset w16,gt */
+	a64_emit(0x2A000000 | (REG_WORK1 << 16) | (t2 << 5) | t2);                /* orr wt2,wt2,w16 : C */
+	a64_bfi_x(REG_WORK2, t1, 30, 1);                                          /* Z */
+	a64_bfi_x(REG_WORK2, t2, 29, 1);                                          /* C */
+	a64_emit(0xD51B4200 | REG_WORK2);                                         /* msr nzcv,x17 */
+	a64_emit(0x52000000 | (t2 << 5) | t2);                                    /* eor wt2,wt2,#1 : 1 = in bounds */
+}
+
+/*
+ * Bit fields in a data register (BFTST BFEXTU BFEXTS BFFFO BFCHG BFCLR BFSET BFINS), as the interpreter does.
+ * kind: 0 TST, 1 EXTU, 2 EXTS, 3 FFO, 4 CHG, 5 CLR, 6 SET, 7 INS.  d = the register with the field (rewritten
+ * by CHG/CLR/SET/INS), o = register with the offset, w = register with the width, dd = the register that gets the
+ * result (EXT*, FFO) or provides the value (INS), t1..t4 = scratch.  Only N and Z are produced from the field,
+ * C and V are cleared; the instruction never touches X.
+ */
+static inline void a64_bf_reg(int kind, int d, int o, int w, int dd, int t1, int t2, int t3, int t4)
+{
+	int A = t1, B = t2, C = t3, E = t4;
+	a64_emit(0x12000000 | (0 << 16) | (4 << 10) | (o << 5) | A);                       /* and wA,wo,#31 : offset */
+	a64_emit(0x51000000 | (1 << 10) | (w << 5) | B);                                   /* sub wB,ww,#1 */
+	a64_emit(0x12000000 | (0 << 16) | (4 << 10) | (B << 5) | B);                       /* and wB,wB,#31 */
+	a64_emit(0x11000000 | (1 << 10) | (B << 5) | B);                                   /* add wB,wB,#1 : width 1..32 */
+	a64_emit(0x52800000 | (32 << 5) | REG_WORK2);                                      /* mov w17,#32 */
+	a64_emit(0x4B000000 | (B << 16) | (REG_WORK2 << 5) | B);                           /* sub wB,w17,wB : S = 32 - width */
+	a64_emit(0x4B0003E0 | (A << 16) | REG_WORK1);                                      /* neg w16,wA */
+	a64_emit(0x1AC02C00 | (REG_WORK1 << 16) | (d << 5) | C);                           /* ror wC,wd,w16 : rotated left by the offset */
+	a64_emit((kind == 2 ? 0x1AC02800 : 0x1AC02400) | (B << 16) | (C << 5) | E);       /* lsr/asr wE,wC,wB : the field */
+	a64_emit(0x6A00001F | (E << 16) | (E << 5));                                       /* tst wE,wE : Z, C = V = 0 */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                  /* mrs x16,nzcv */
+	a64_emit(0x53000000 | (31 << 16) | (31 << 10) | (C << 5) | REG_WORK2);             /* lsr w17,wC,#31 : N of the rotated value */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 31, 1);
+	a64_emit(0xD51B4200 | REG_WORK1);                                                  /* msr nzcv,x16 */
+	switch (kind) {
+	case 1: case 2:
+		a64_emit(0x2A0003E0 | (E << 16) | dd);                                         /* mov wdd,wE */
+		break;
+	case 3:
+		a64_emit(0x2A0003E0 | (E << 16) | REG_WORK1);                                  /* mov w16,wE (zero extended) */
+		a64_emit(0x11000000 | (32 << 10) | (B << 5) | REG_WORK2);                      /* add w17,wB,#32 */
+		a64_emit(0x9AC02000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);       /* lsl x16,x16,x17 : the field at the top */
+		a64_emit(0x11000000 | (31 << 10) | (B << 5) | C);                              /* add wC,wB,#31 */
+		a64_emit(0xD2800000 | (1 << 5) | REG_WORK2);                                   /* mov x17,#1 */
+		a64_emit(0x9AC02000 | (C << 16) | (REG_WORK2 << 5) | REG_WORK2);               /* lsl x17,x17,xC : a marker below the field */
+		a64_emit(0xAA000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);       /* orr x16,x16,x17 */
+		a64_emit(0xDAC01000 | (REG_WORK1 << 5) | REG_WORK1);                           /* clz x16,x16 */
+		a64_emit(0x0B000000 | (REG_WORK1 << 16) | (A << 5) | dd);                      /* add wdd,wA,w16 */
+		break;
+	case 4: case 5: case 6: case 7:
+		a64_emit(0x2A2003E0 | (31 << 16) | REG_WORK1);                                 /* mvn w16,wzr */
+		a64_emit(0x1AC02400 | (B << 16) | (REG_WORK1 << 5) | REG_WORK1);               /* lsr w16,w16,wB : mask of the field */
+		a64_emit(0x1AC02000 | (B << 16) | (REG_WORK1 << 5) | REG_WORK2);               /* lsl w17,w16,wB : the field in place */
+		a64_emit(0x0A200000 | (REG_WORK2 << 16) | (C << 5) | C);                       /* bic wC,wC,w17 : the other bits */
+		if (kind == 4)
+			a64_emit(0x4A000000 | (REG_WORK1 << 16) | (E << 5) | E);                   /* eor wE,wE,w16 */
+		else if (kind == 6)
+			a64_emit(0x2A0003E0 | (REG_WORK1 << 16) | E);                              /* mov wE,w16 */
+		else if (kind == 5)
+			a64_emit(0x2A0003E0 | (31 << 16) | E);                                     /* mov wE,wzr */
+		else
+			a64_emit(0x0A000000 | (REG_WORK1 << 16) | (dd << 5) | E);                  /* and wE,wdd,w16 : the new field */
+		a64_emit(0x1AC02000 | (B << 16) | (E << 5) | E);                               /* lsl wE,wE,wB */
+		if (kind == 7)
+			a64_emit(0x6A00001F | (E << 16) | (E << 5));                               /* tst wE,wE : N, Z of the inserted value */
+		a64_emit(0x2A000000 | (E << 16) | (C << 5) | C);                               /* orr wC,wC,wE */
+		a64_emit(0x1AC02C00 | (A << 16) | (C << 5) | d);                               /* ror wd,wC,wA : back */
+		break;
+	default:
+		break;
+	}
+}
+
+/* N and Z of a memory bit field: res = the field left aligned, f = the field right aligned */
+static inline void a64_bf_flags(int res, int f)
+{
+	a64_emit(0x6A00001F | (f << 16) | (f << 5));                                       /* tst wf,wf */
+	a64_emit(0xD53B4200 | REG_WORK1);                                                  /* mrs x16,nzcv */
+	a64_emit(0x53000000 | (31 << 16) | (31 << 10) | (res << 5) | REG_WORK2);           /* lsr w17,wres,#31 */
+	a64_bfi_x(REG_WORK1, REG_WORK2, 31, 1);
+	a64_emit(0xD51B4200 | REG_WORK1);                                                  /* msr nzcv,x16 */
+}
+
+/* BFFFO with a constant width and offset: dd = offset + the number of leading zeros of the field f */
+static inline void a64_bf_ffo(int dd, int f, int width, int offset)
+{
+	a64_emit(0x2A0003E0 | (f << 16) | REG_WORK1);                                      /* mov w16,wf */
+	a64_emit(0xD3400000 | (((64 - (64 - width)) & 63) << 16) | ((63 - (64 - width)) << 10) | (REG_WORK1 << 5) | REG_WORK1);   /* lsl x16,x16,#(64-width) */
+	a64_emit(0xD2800000 | (1 << 5) | REG_WORK2);                                       /* mov x17,#1 */
+	a64_emit(0xD3400000 | (((64 - (63 - width)) & 63) << 16) | ((63 - (63 - width)) << 10) | (REG_WORK2 << 5) | REG_WORK2);  /* lsl x17,x17,#(63-width) */
+	a64_emit(0xAA000000 | (REG_WORK2 << 16) | (REG_WORK1 << 5) | REG_WORK1);           /* orr x16,x16,x17 */
+	a64_emit(0xDAC01000 | (REG_WORK1 << 5) | REG_WORK1);                               /* clz x16,x16 */
+	a64_emit(0x11000000 | (offset << 10) | (REG_WORK1 << 5) | dd);                     /* add wdd,w16,#offset */
+}
+
+/*
  * LSL/LSR/ASR/ROL/ROR by 1 of the low 16 bits of d (the shifts of a word in memory).
  * kind: 0 LSL, 1 LSR, 2 ASR, 3 ROL, 4 ROR.  N, Z from the result, C = the bit shifted out, V = 0.
  */
