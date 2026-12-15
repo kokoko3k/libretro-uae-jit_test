@@ -6086,6 +6086,9 @@ void compemu_reset(void)
 #ifdef CPU_arm64
 #include "compemu_native_arm64.c"
 #include "compemu_a64_extra.c"
+#else
+#include "compemu_midfunc_x86_extra.c"
+#include "compemu_x86_extra.c"
 #endif
 
 void build_comp(void)
@@ -6247,6 +6250,10 @@ void build_comp(void)
 		if (!a64_native_enabled(opcode))
 			compfunctbl[opcode] = nfcompfunctbl[opcode] = NULL;
 #endif
+#ifndef CPU_arm64
+	/* instructions only this back end translates (compemu_x86_extra.c) */
+	x86_extra_install(x86_extra_tbl);
+#endif
 
 	count=0;
 	for (opcode = 0; opcode < 65536; opcode++) {
@@ -6269,6 +6276,8 @@ void build_comp(void)
 	a64_probe();
 	if (getenv("PUAE_A64_SELFTEST"))
 		a64_selftest();
+#else
+	x86_selftest();
 #endif
 
 	for (i=0;i<N_REGS;i++) {
@@ -6408,6 +6417,8 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 		compile_count++;
 #ifdef CPU_arm64
 		a64_selftest_late();
+#else
+		x86_selftest_late();
 #endif
 		if (current_compile_p>=max_compile_start)
 			flush_icache_hard(0, 3);

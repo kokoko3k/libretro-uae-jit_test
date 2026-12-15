@@ -122,3 +122,45 @@ e78b03ed (121 -> 106 fps, 3 runs each, repeatable).  Skipping almost any single 
 brings it back, even skipping Bcc makes it faster than before: under qemu the speed follows the amount/layout of
 generated code (qemu retranslates it), not the translated instructions.  Not confirmed on real hardware:
 compare puae2021 cores before/after on the RP5 before drawing conclusions.
+
+## x86: ROXL/ROXR (immediate count), DIVU.W and DIVS.W translated (2026-12-15)
+
+The generic gencomp refuses these, so on x86 they ran in the interpreter.  They now have their own
+handlers, generated like the AArch64 ones: `sources/src/jit/gen_x86_extra.sh <repo root> <work dir>`
+builds gencomp with `-DGEN_X86_EXTRA` and writes `compemu_x86_extra.c` (GENERATED, do not edit).
+Support code (rcl/rcr, div/idiv, the exit through the interpreter for a zero divisor, selftest) is in
+`compemu_midfunc_x86_extra.c`; both are `#include`d by compemu_support.c only without CPU_arm64.
+
+Test aids (environment variables, read once at start, no cost while running):
+- `PUAE_X86_NO_EXTRA=1` do not use these translations; `PUAE_X86_SKIP=lo-hi` (hex) leave opcodes to the interpreter
+- `PUAE_X86_MISSING=<file>` list the opcodes that are not translated
+- `PUAE_X86_SELFTEST=1` (+ `_RANGE=lo-hi`, `_CASES=n`, `_ALL=1`, `PUAE_X86_SELFSHOW=1`) compare with the interpreter;
+  `PUAE_X86_LOG=<file>` where the messages go (stderr and fopen "a" do not work in the libretro build)
+
+Measured on x86-64, native (not qemu), 3000 frames, 6 games:
+- Interpreter fallbacks per frame before: Jim Power 27, Lionheart 20, Breathless 27, Alcatraz 353 (ROXL 322),
+  AB3D 200 (DIVS 128, ASL 42), AB3D2 207 (DIVU 94, DIVS 38, ASL 22, DIVL 19); about 20-25 per frame are system
+  instructions that stay interpreted on purpose.
+- Selftest: 1232 opcodes, 1232000 cases, 0 failures; zero divisor exception test 32 cases, 0 failures.
+- Screenshots jit vs nojit (frames 2000/4000) as with AArch64: identical except AB3D2 (flame animation frame)
+  and Breathless (332 bytes), both identical without the new translations too.
+- Speed (fps, best of 3): the difference with/without the translations is inside the noise (about +/-5%
+  between runs): Jim Power 541/546, Alcatraz 921/912, AB3D 590/565, AB3D2 1120/1084, Lionheart 1771/1694,
+  Breathless 1125/1071 (with / without).  Expected: a fallback costs ~1% of a frame at most.
+
+Not done on x86 (still interpreted): ASL with V live, DIVL/MULL, CHK, BCD, bit fields, CAS/CAS2, V conditions of
+Bcc/Scc/DBcc, ROX by a register count and ROXW in memory, system instructions.  Not tested: Win32/Win64 (Wine).
+
+### x86 speed table (native x86-64, 3000 frames, fps median of 3 interleaved runs, range in brackets)
+
+| Configuration | Jim Power | Alcatraz | AB3D | AB3D2 | Lionheart | Breathless |
+|---|---|---|---|---|---|---|
+| before the new opcodes, with Bcc | 568 (562-571) | 952 (898-972) | 586 (550-600) | 1128 (1096-1129) | 1762 (1434-1790) | 1103 (1048-1159) |
+| before, without Bcc (`PUAE_X86_SKIP=6000-6fff`) | 563 (530-569) | 906 (903-924) | 566 (561-567) | 1083 (1082-1088) | 1448 (1407-1472) | 1089 (1071-1095) |
+| after (ROXL/ROXR imm, DIVU/DIVS), with Bcc | 551 (537-555) | 907 (880-1002) | 592 (560-594) | 1116 (1068-1152) | 1754 (1747-1793) | 1068 (1051-1135) |
+| after, without Bcc | 553 (517-565) | 880 (878-917) | 565 (551-606) | 1048 (1040-1084) | 1435 (1382-1488) | 1058 (1034-1091) |
+
+Translating Bcc helps (Lionheart +20%); the new opcodes make no measurable difference (inside the run to run noise).
+`PUAE_X86_SKIP` takes any translation away (also of the generic JIT); `PUAE_X86_NO_EXTRA=1` gives the "before" core.
+Alcatraz: with fire pressed continuously the intro is skipped and the screen stays black (same with the interpreter);
+without input the intro plays for 20000+ frames, jit and interpreter show the same scenes.

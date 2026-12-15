@@ -2155,6 +2155,22 @@ gen_opcode (unsigned long int opcode)
 	break;
      case i_DIVU:
      case i_DIVS:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): inline division, a zero divisor
+	   leaves the block through the interpreter (exception 5) */
+	genamode (curi->smode, "srcreg", sz_word, "src", 1, 0);
+	genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
+	if (curi->smode==Dreg)   /* the dividend lives in a fixed host register: work on a copy of the divisor */
+	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int s2=scratchie++; mov_l_rr(s2,src); src=s2; }\n");
+	comprintf("\tx86_div_zero_exit(opcode,src,m68k_pc_offset_thisinst);\n");
+	comprintf("\tdont_care_flags();\n");
+	start_brace();
+	comprintf("\tint t=scratchie++;\n\tint u=scratchie++;\n\tint v=scratchie++;\n");
+	comprintf("\t%s(dst,src,t,u,v);\n", curi->mnemo == i_DIVU ? "x86_divu_w" : "x86_divs_w");
+	comprintf("\tlive_flags();\n");
+	genastore ("dst", curi->dmode, "dstreg", sz_long, "dst");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): inline division, a zero divisor
 	   leaves the block through the interpreter (exception 5) */
@@ -2985,6 +3001,25 @@ gen_opcode (unsigned long int opcode)
 
      case i_ROXL:
      case i_ROXR:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): data register, immediate count (rcl/rcr) */
+	if (curi->smode != immi || curi->dmode != Dreg) {
+	    failure;
+	    break;
+	}
+	comprintf("\tdont_care_flags();\n");
+	comprintf("\trestore_carry();\n");   /* X into C */
+	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
+	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
+	start_brace();
+	comprintf("\tint t=scratchie++;\n\tx86_rox_ri(data,srcreg,t,%d);\n",
+		  (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
+	comprintf("\tlive_flags();\n");
+	comprintf("\tduplicate_carry();\n");
+	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
+	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): a rotation of the (size+1) bit number X:data */
 	comprintf("\tdont_care_flags();\n");
