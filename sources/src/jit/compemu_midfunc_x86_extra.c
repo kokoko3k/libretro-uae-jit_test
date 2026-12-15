@@ -132,6 +132,68 @@ void x86_rox_ri(RW4 d, IMM n, W4 t, IMM mode)
 }
 
 /*
+ * ROXL/ROXR by a count in a register: the 68k count is taken modulo 64 and a rotation
+ * through X is a cycle of size+1 bits, so the count is first reduced to c % (size+1)
+ * (in ECX, with a small host loop: the host would use only 5 bits).  This runs BEFORE
+ * restore_carry(), the compare and subtract clobber the host flags.
+ */
+void x86_rox_cnt(RW4 c, W4 e, IMM mod)
+{
+	clobber_flags();
+	c = rmw_specific(c, 4, 4, SHIFTCOUNT_NREG);
+	raw_and_l_ri(c, 63);
+	uae_u8 *top = (uae_u8 *)get_target();
+	raw_cmp_l_ri(c, mod);
+	uae_u8 *done = x86x_jcc8(NATIVE_CC_CS);   /* c < mod */
+	raw_sub_l_ri(c, mod);
+	uae_u8 *back = x86x_jmp8();
+	*back = (uae_u8)(top - (back + 1));
+	x86x_patch8(done);
+	if (mod == 33) {
+		/* the host masks a long count to 5 bits: a count of 32 is done as 31 and then 1 more (in e) */
+		e = writereg(e, 4);
+		raw_mov_l_rr(e, c);
+		raw_shrl_l_ri(e, 5);
+		raw_sub_l(c, e);
+		unlock(e);
+	}
+	unlock(c);
+}
+void x86_rox_rr(RW4 d, R4 c, R4 e, W4 t, IMM mode)
+{
+	int sz = (mode & 0xff) / 8;
+	int left = mode & 0x100;
+
+	c = readreg_specific(c, 4, SHIFTCOUNT_NREG);
+	d = rmw(d, sz, sz);
+	t = writereg(t, 1);
+	switch (sz) {
+	case 1: if (left) { RCLBrr(c, d); } else { RCRBrr(c, d); } break;
+	case 2: if (left) { RCLWrr(c, d); } else { RCRWrr(c, d); } break;
+	default:
+		if (left) { RCLLrr(c, d); } else { RCRLrr(c, d); }
+		/* the second step of a count of 32: ECX = 0 or 1 (mov leaves the host carry alone) */
+		e = readreg(e, 4);
+		raw_mov_l_rr(c, e);
+		if (left) { RCLLrr(c, d); } else { RCRLrr(c, d); }
+		unlock(e);
+		break;
+	}
+	if (needed_flags & FLAG_ZNV) {
+		raw_setcc(t, NATIVE_CC_CS);
+		switch (sz) {
+		case 1: raw_test_b_rr(d, d); break;
+		case 2: raw_test_w_rr(d, d); break;
+		default: raw_test_l_rr(d, d); break;
+		}
+		raw_bt_l_ri(t, 0);
+	}
+	unlock(t);
+	unlock(d);
+	unlock(c);
+}
+
+/*
  * Leave the block through the interpreter: write back the registers, let the
  * interpreter run the instruction (it takes the exception) and go on with the
  * next block.  The code is emitted inline and jumped over by the caller; the

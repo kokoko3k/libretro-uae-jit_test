@@ -3003,17 +3003,27 @@ gen_opcode (unsigned long int opcode)
      case i_ROXR:
 #ifdef GEN_X86_EXTRA
 	/* x86 only (see gen_x86_extra.sh): data register, immediate count (rcl/rcr) */
-	if (curi->smode != immi || curi->dmode != Dreg) {
+	if ((curi->smode != immi && curi->smode != Dreg) || curi->dmode != Dreg) {
 	    failure;
 	    break;
 	}
 	comprintf("\tdont_care_flags();\n");
-	comprintf("\trestore_carry();\n");   /* X into C */
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
 	start_brace();
-	comprintf("\tint t=scratchie++;\n\tx86_rox_ri(data,srcreg,t,%d);\n",
-		  (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
+	if (curi->smode == Dreg) {
+	    /* count in a register: a copy in ECX, reduced modulo (size+1) before X goes into C */
+	    comprintf("\tint c2=scratchie++;\n\tint c3=scratchie++;\n\tmov_l_rr(c2,cnt);\n\tx86_rox_cnt(c2,c3,%d);\n",
+		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) + 1);
+	}
+	comprintf("\trestore_carry();\n");   /* X into C */
+	comprintf("\tint t=scratchie++;\n");
+	if (curi->smode == Dreg)
+	    comprintf("\tx86_rox_rr(data,c2,c3,t,%d);\n",
+		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
+	else
+	    comprintf("\tx86_rox_ri(data,srcreg,t,%d);\n",
+		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
 	comprintf("\tlive_flags();\n");
 	comprintf("\tduplicate_carry();\n");
 	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
@@ -3051,6 +3061,36 @@ gen_opcode (unsigned long int opcode)
      case i_RORW:
      case i_ROXLW:
      case i_ROXRW:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): the shifts of a word in memory, by 1.  ASL is the host
+	   shl (its OF is the 68k V for a count of 1); the others set N,Z with test and C with bt;
+	   ROX goes through the host carry (restore_carry) */
+	genamode (curi->smode, "srcreg", sz_word, "data", 1, 0);
+	comprintf("\tdont_care_flags();\n");
+	start_brace();
+	comprintf("\tint tmp=scratchie++;\n\tmov_l_rr(tmp,data);\n");
+	if (curi->mnemo == i_ROXLW || curi->mnemo == i_ROXRW) {
+	    comprintf("\trestore_carry();\n");
+	    comprintf("\tint t=scratchie++;\n\tx86_rox_ri(data,1,t,%d);\n", 16 | (curi->mnemo == i_ROXLW ? 0x100 : 0));
+	    comprintf("\tlive_flags();\n\tduplicate_carry();\n");
+	} else if (curi->mnemo == i_ASLW) {
+	    comprintf("\tstart_needflags();\n\tshll_w_ri(data,1);\n\tlive_flags();\n\tend_needflags();\n\tduplicate_carry();\n");
+	} else {
+	    const char *op = curi->mnemo == i_LSLW ? "shll_w_ri" : curi->mnemo == i_LSRW ? "shrl_w_ri" :
+			     curi->mnemo == i_ASRW ? "shra_w_ri" : curi->mnemo == i_ROLW ? "rol_w_ri" : "ror_w_ri";
+	    /* the carry: the bit shifted out (of the old value for a shift, of the new one for a rotation) */
+	    const char *src = (curi->mnemo == i_ROLW || curi->mnemo == i_RORW) ? "data" : "tmp";
+	    int bit = curi->mnemo == i_LSLW ? 15 : curi->mnemo == i_ROLW ? 0 : curi->mnemo == i_RORW ? 15 : 0;
+	    comprintf("\t%s(data,1);\n", op);
+	    comprintf("\tstart_needflags();\n\tif (needed_flags & FLAG_ZNV)\n\t  test_w_rr(data,data);\n");
+	    comprintf("\tbt_l_ri(%s,%d);\n\tlive_flags();\n\tend_needflags();\n", src, bit);
+	    if (curi->mnemo != i_ROLW && curi->mnemo != i_RORW)   /* a rotation does not touch X */
+		comprintf("\tduplicate_carry();\n");
+	}
+	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
+	genastore ("data", curi->smode, "srcreg", sz_word, "data");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): the shifts of a word in memory, by 1 */
 	genamode (curi->smode, "srcreg", sz_word, "data", 1, 0);

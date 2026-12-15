@@ -174,3 +174,10 @@ they are covered by the games: JIT and no-JIT screenshots identical on all 4 pla
 (Linux64 all 6 games; Linux32/Win64/Win32 Lionheart, AB3D, Jim Power). Same known differences
 as before (AB3D2 f2000 animation phase, Breathless 332 bytes), unchanged with PUAE_X86_NO_EXTRA=1.
 Platform builds: Linux32 (gcc -m32), Win64/Win32 (mingw, wine): all OK.
+
+## x86 group 2: shifts of a word in memory, ROXL/ROXR by a register count (2026-12-15)
+ASLW/ASRW/LSLW/LSRW/ROLW/RORW/ROXLW/ROXRW (by 1, any memory mode) and ROXL/ROXR Dn,Dn (all sizes).
+The host masks counts to 5 bits, so a register count is first reduced modulo size+1 (small host loop,
+before X goes into the host carry) and a long count of 32 is done as 31+1. Selftest: 2052 opcodes,
+0 failures, on Linux64, Linux32, Win64, Win32 (wine). Games JIT vs no-JIT identical on all 4 platforms
+(Linux64 six games; the others Lionheart/AB3D/Alcatraz/Jim Power), only the known AB3D2/Breathless diffs.
