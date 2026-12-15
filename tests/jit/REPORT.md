@@ -164,3 +164,13 @@ Translating Bcc helps (Lionheart +20%); the new opcodes make no measurable diffe
 `PUAE_X86_SKIP` takes any translation away (also of the generic JIT); `PUAE_X86_NO_EXTRA=1` gives the "before" core.
 Alcatraz: with fire pressed continuously the intro is skipped and the screen stays black (same with the interpreter);
 without input the intro plays for 20000+ frames, jit and interpreter show the same scenes.
+
+## x86 group 1: V conditions (VC/VS) of Bcc, DBcc and Scc (2026-12-15)
+gencomp.c (`GEN_X86_EXTRA` only) now maps conditions 8/9 to the native OF (jno/jo), like AArch64.
+Opcodes translated on x86 go from 1232 to 1332 (+100 Scc) in the selftest, and the 512 Bcc / DBcc
+V-condition opcodes are no longer left to the interpreter. Selftest (Scc VC/VS): 0 failures on
+Linux64, Linux32, Win64 and Win32 (wine). Bcc/DBcc end the block, so the selftest skips them;
+they are covered by the games: JIT and no-JIT screenshots identical on all 4 platforms
+(Linux64 all 6 games; Linux32/Win64/Win32 Lionheart, AB3D, Jim Power). Same known differences
+as before (AB3D2 f2000 animation phase, Breathless 332 bytes), unchanged with PUAE_X86_NO_EXTRA=1.
+Platform builds: Linux32 (gcc -m32), Win64/Win32 (mingw, wine): all OK.

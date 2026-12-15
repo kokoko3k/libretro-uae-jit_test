@@ -47,7 +47,7 @@ static char endstr[1000];
 static char lines[100000];
 static int comp_index=0;
 
-#ifdef GEN_A64_EXTRA
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
 static int cond_codes_x86[]={-1,-1,7,6,3,2,5,4,1,0,9,8,13,12,15,14};
 #else
 static int cond_codes_x86[]={-1,-1,7,6,3,2,5,4,-1,-1,9,8,13,12,15,14};
@@ -1980,11 +1980,11 @@ gen_opcode (unsigned long int opcode)
 	    comprintf("\tcomp_pc_p=(uae_u8*)VALUE_TO_PTR(get_const(PC_P));\n");
 	    break;
 	 case 1: break; /* This is silly! */
-#ifndef GEN_A64_EXTRA
+#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
 #else
-	 case 8:   /* AArch64: VC/VS are the native V flag (see gen_a64_extra.sh) */
+	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
 	 case 9:
 #endif
 
@@ -2068,11 +2068,11 @@ gen_opcode (unsigned long int opcode)
 		      "\tregister_branch(v1,v2,3);\n");
 	    break;
 
-#ifndef GEN_A64_EXTRA
+#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
 #else
-	 case 8:   /* AArch64: VC/VS are the native V flag (see gen_a64_extra.sh) */
+	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
 	 case 9:
 #endif
 
@@ -2124,11 +2124,11 @@ gen_opcode (unsigned long int opcode)
 	    /* Unconditional not-set */
 	    comprintf("\tmov_l_ri(val,1);\n");
 	    break;
-#ifndef GEN_A64_EXTRA
+#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
 #else
-	 case 8:   /* AArch64: VC/VS are the native V flag (see gen_a64_extra.sh) */
+	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
 	 case 9:
 #endif
 
