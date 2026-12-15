@@ -26,6 +26,7 @@ static void a64_msg(const char *fmt, ...)
 	va_end(ap);
 	if (write(2, buf, strlen(buf)) < 0) { }
 }
+#include "compemu_a64_oldset.c"   /* a64_old_enabled(): test aid PUAE_A64_OLDSET */
 /*
  * Instructions translated natively by the AArch64 back end.
  * Groups are added here as their mid-level functions are implemented.
@@ -41,6 +42,8 @@ static bool a64_native_enabled(int opcode)
 		if ((unsigned)opcode >= lo && (unsigned)opcode <= hi)
 			return false;
 	}
+	if (getenv("PUAE_A64_OLDSET"))   /* test aid: only what 9e15d4bf translated */
+		return a64_old_enabled(opcode);
 	if (getenv("PUAE_A64_ALL"))      /* test aid: translate everything the generic JIT can */
 		return true;
 	const struct instr *id = &table68k[opcode];
