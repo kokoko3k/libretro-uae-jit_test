@@ -194,6 +194,109 @@ void x86_rox_rr(RW4 d, R4 c, R4 e, W4 t, IMM mode)
 }
 
 /*
+ * The flags of MULU.L / MULS.L, after mul_64_32/imul_64_32 left the product in hi:lo.
+ * Like the interpreter (newcpu.c), N and Z are those of the whole 64 bit product, C = 0, and V is
+ * 0 for a 64 bit result, otherwise "the product does not fit in 32 bits".
+ * mode: 1 = a 64 bit result is wanted, 2 = signed.
+ * The host flags: V into OF with a rotate of 0/1 (it changes only OF and CF), N and Z before it
+ * with an or of hi and (lo != 0), and the C that the rotate left is cleared with bt of a zero.
+ */
+void x86_mull_flags(R4 lo, R4 hi, W4 t, W4 u, W4 w, IMM mode)
+{
+	lo = readreg(lo, 4);
+	hi = readreg(hi, 4);
+	/* setcc targets: registers that have a byte form (not ESI/EDI/EBP on 32 bit hosts), taken first */
+	u = writereg(u, 1);
+	w = writereg(w, 1);
+	t = writereg(t, 4);
+	if (!(mode & 1)) {
+		if (mode & 2) {                      /* signed: hi must be the sign extension of lo */
+			raw_mov_l_rr(u, lo);
+			raw_shra_l_ri(u, 31);
+			raw_cmp_l(u, hi);
+		} else {
+			raw_test_l_rr(hi, hi);
+		}
+		raw_setcc(u, NATIVE_CC_NE);          /* overflow */
+	}
+	raw_test_l_rr(lo, lo);
+	raw_setcc(w, NATIVE_CC_NE);
+	raw_zero_extend_8_rr(w, w);
+	raw_mov_l_rr(t, hi);
+	raw_or_l(t, w);                          /* N, Z of the 64 bit product; V = C = 0 */
+	if (!(mode & 1)) {
+		raw_ror_b_ri(u, 1);                  /* OF = overflow (CF is wrong now) */
+		raw_mov_l_ri(w, 0);
+		raw_bt_l_ri(w, 0);                   /* C = 0 */
+	}
+	unlock(w);
+	unlock(u);
+	unlock(t);
+	unlock(hi);
+	unlock(lo);
+}
+
+/*
+ * DIVU.L / DIVS.L with a 32 bit dividend in Dq (the forms with a 64 bit dividend stay in the
+ * interpreter).  A zero divisor (exception 5) and the one signed overflow (0x80000000 / -1,
+ * where the interpreter keeps Z and sets N and V) leave the block through the interpreter.
+ */
+static void x86_interp_stub(uae_u32 opcode, uae_u32 pc_off);
+void x86_divl_exit(uae_u32 opcode, int src, uae_u32 pc_off, int is_signed, int dq)
+{
+	clobber_flags();                 /* the flags go to memory before the tests destroy them */
+	int s = readreg(src, 4);
+	int q = is_signed ? readreg(dq, 4) : -1;   /* both loaded here: a load after a jump would be skipped by it */
+	raw_test_l_rr(s, s);
+	uae_u8 *zero = x86x_jcc32(is_signed ? NATIVE_CC_EQ : NATIVE_CC_NE);
+	uae_u8 *ok1 = NULL, *ok2 = NULL;
+	if (is_signed) {
+		raw_cmp_l_ri(s, -1);
+		ok1 = x86x_jcc32(NATIVE_CC_NE);
+		raw_cmp_l_ri(q, (uae_s32)0x80000000);
+		ok2 = x86x_jcc32(NATIVE_CC_NE);
+		x86x_patch32(zero);          /* signed: the zero test jumps to the stub */
+		unlock(q);
+	}
+	unlock(s);
+	x86_interp_stub(opcode, pc_off);
+	if (is_signed) {
+		x86x_patch32(ok1);
+		x86x_patch32(ok2);
+	} else {
+		x86x_patch32(zero);          /* unsigned: the divisor is not zero, go on */
+	}
+}
+
+/* dq = Dq (EAX), dr = Dr or -1, s = the divisor, t, u scratch; N, Z of the quotient, V = C = 0 */
+void x86_divl32(RW4 dq, int dr, R4 s, W4 t, W4 u, IMM is_signed)
+{
+	clobber_flags();
+	dq = rmw_specific(dq, 4, 4, EAX_INDEX);
+	t = writereg_specific(t, 4, EDX_INDEX);
+	s = readreg(s, 4);
+	u = writereg(u, 4);
+	raw_mov_l_rr(u, s);                            /* a copy: the divisor may be EAX or EDX */
+	if (is_signed) {
+		CLTD();
+		IDIVLr(u);
+	} else {
+		XORLrr(t, t);
+		DIVLr(u);
+	}
+	raw_test_l_rr(dq, dq);
+	if (dr >= 0) {
+		int r = writereg(dr, 4);
+		raw_mov_l_rr(r, t);                        /* the remainder */
+		unlock(r);
+	}
+	unlock(u);
+	unlock(s);
+	unlock(t);
+	unlock(dq);
+}
+
+/*
  * Leave the block through the interpreter: write back the registers, let the
  * interpreter run the instruction (it takes the exception) and go on with the
  * next block.  The code is emitted inline and jumped over by the caller; the
@@ -504,10 +607,46 @@ static void x86_selftest(void)
 				buf[3] = 4;                                   /* not its own displacement word (zero) */
 			if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS)
 				buf[4] |= 1;
+			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL) {
+				/* the extension word comes first, the operand (dmode) after it */
+				uae_u32 r2 = x86_rnd_value();
+				int dm = tid->dmode;
+				buf[4] = r2 >> 24; buf[5] = r2 >> 16; buf[6] = r2 >> 8; buf[7] = r2;
+				if (dm == Ad16 || dm == PC16) {
+					uae_u32 d = ((x86_rnd() % 0x200) - 0x100) & ~1u;
+					buf[4] = d >> 8; buf[5] = d;
+					if (dm == PC16 && !d) buf[5] = 4;
+				} else if (dm == absw) {
+					uae_u32 a = 0x4100 + (x86_rnd() & 0x3ef0);
+					buf[4] = a >> 8; buf[5] = a;
+				} else if (dm == absl) {
+					uae_u32 a = 0x10100 + (x86_rnd() & 0x3ff0);
+					buf[4] = a >> 24; buf[5] = a >> 16; buf[6] = a >> 8; buf[7] = a;
+				} else if (dm == Ad8r || dm == PC8r) {
+					int idx;
+					do { idx = x86_rnd() & 15; } while (idx == 8 + (real & 7) || idx == 15);
+					bool lng = x86_rnd() & 1;
+					in_regs[idx] = lng ? (uae_u32)((int)(x86_rnd() % 64) - 32) : ((x86_rnd() & 0xffff0000) | (((int)(x86_rnd() % 64) - 32) & 0xffff));
+					uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((x86_rnd() & 3) << 9) | (x86_rnd() & 0xff);
+					buf[4] = ext >> 8; buf[5] = ext;
+				}
+				uae_u32 ex = (rimm >> 16) & 0x7c07;   /* Dl, signed, 64 bit, Dh: the reserved bits are zero */
+				buf[2] = ex >> 8; buf[3] = ex;
+				if (tid->mnemo == i_DIVL) {
+					ex &= ~0x400u; buf[2] = ex >> 8;   /* the 64 bit dividend form stays in the interpreter */
+					/* no zero divisor (exception) and no 0x80000000 / -1 (both leave the block through the
+					   interpreter, tested with the games); the 64 bit dividend form is not translated */
+					int dq = (ex >> 12) & 7;
+					if (in_regs[dq] == 0x80000000) in_regs[dq] = 0x80000001;
+					if (dm == Dreg) { if (!in_regs[real & 7]) in_regs[real & 7] = 1 + (x86_rnd() & 0x7ff); if (in_regs[dq] == 0x80000000) in_regs[dq] = 0x80000001; }
+					if (dm == imm) buf[7] |= 1;
+					for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] |= 1;
+				}
+			}
 			uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
 			for (int pass = 0; pass < 2; pass++) {
 				memcpy((uae_u8 *)NATMEM_OFFSET + X86_TM_BASE, x86_tm_ref, X86_TM_SIZE);
-				memcpy(nbuf, buf, 6);   /* only the instruction: PC relative operands read around it */
+				memcpy(nbuf, buf, 8);   /* only the instruction: PC relative operands read around it */
 				for (int k = 0; k < 16; k++) regs.regs[k] = in_regs[k];
 				regflags.cznv = in_cznv;
 				regflags.x = in_x << FLAGBIT_X;
@@ -547,9 +686,9 @@ static void x86_selftest(void)
 				fails++;
 				if (shown < (show ? 100000 : 20)) {
 					shown++;
-					x86_extra_log("X86 SELFTEST FAIL op=%04x imm=%08x in_cznv=%04x in_x=%d\n", real, rimm, in_cznv, (int)in_x);
+					x86_extra_log("X86 SELFTEST FAIL op=%04x imm=%08x in_cznv=%04x in_x=%d bytes=%02x%02x%02x%02x%02x%02x\n", real, rimm, in_cznv, (int)in_x, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5]);
 					for (int k = 0; k < 16; k++)
-						if (out_regs[0][k] != out_regs[1][k])
+						if (out_regs[0][k] != out_regs[1][k] || show)
 							x86_extra_log("   %c%d in=%08x interp=%08x native=%08x\n", k < 8 ? 'D' : 'A', k & 7, in_regs[k], out_regs[0][k], out_regs[1][k]);
 					x86_extra_log("   cznv interp=%04x native=%04x  x interp=%d native=%d\n", out_cznv[0], out_cznv[1], out_x[0], out_x[1]);
 				}
@@ -599,8 +738,10 @@ static void x86_selftest_late(void)
 	popall_do_nothing = leave;
 	uae_u32 save_vec = get_long(0x14);
 	put_long(0x14, 0x10200);   /* exception 5 vector: somewhere in chip RAM */
-	for (int k = 0; k < 4; k++) {
-		static const uae_u16 ops[4] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1 };   /* DIVU/DIVS D1,D0 and (A1),D0 */
+	for (int k = 0; k < 7; k++) {
+		/* DIVU/DIVS.W D1,D0 and (A1),D0; DIVU.L, DIVS.L D1,D0 by zero; DIVS.L 0x80000000 / -1 */
+		static const uae_u16 ops[7] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41 };
+		static const uae_u16 exts[7] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800 };
 		uae_u32 real = ops[k];
 		for (int c = 0; c < 8; c++) {
 			uae_u32 in_regs[16], out_regs[2][16], out_pc[2];
@@ -609,6 +750,11 @@ static void x86_selftest_late(void)
 			for (int j = 8; j < 16; j++) in_regs[j] = 0x10100 + (x86_rnd() & 0x3ff0);
 			in_regs[1] &= 0xffff0000;   /* D1.w = 0 */
 			in_regs[9] = 0x10100 + 0x40;
+			if (k >= 4) {
+				buf[2] = exts[k] >> 8; buf[3] = exts[k];
+				in_regs[1] = k == 6 ? 0xffffffff : 0;
+				if (k == 6) in_regs[0] = 0x80000000;
+			}
 			for (int j = 0; j < X86_TM_SIZE; j++)
 				x86_tm_ref[j] = (j >= 0x10140 - X86_TM_BASE && j < 0x10150 - X86_TM_BASE) ? 0 : x86_rnd();
 			for (int pass = 0; pass < 2; pass++) {

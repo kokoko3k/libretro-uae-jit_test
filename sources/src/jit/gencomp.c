@@ -3215,6 +3215,23 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_DIVL:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): a 32 bit dividend; the 64 bit form stays in the interpreter */
+	mayfail;
+	comprintf("\tuae_u16 extra=comp_get_iword(m68k_pc_offset);\n"
+		  "\tif (extra&0x400) { FAIL(1); return 0; }\n"
+		  "\tm68k_pc_offset+=2;\n");
+	comprintf("\tint r2=(extra>>12)&7;\n"
+		  "\tint r3=(extra&7);\n");
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
+	comprintf("\tx86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);\n");
+	comprintf("\tdont_care_flags();\n");
+	start_brace();
+	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n");
+	comprintf("\tx86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);\n");
+	comprintf("\tlive_flags();\n");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh) */
 	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
@@ -3233,6 +3250,23 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_MULL:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): the product in EDX:EAX, then the 68k flags */
+	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
+	comprintf("\tint r2=(extra>>12)&7;\n"
+		  "\tint r3=(extra&7);\n");
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
+	comprintf("\tdont_care_flags();\n");
+	start_brace();
+	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint hi=scratchie++;\n");
+	/* the high word goes to Dh only when it is wanted and not the same register as Dl */
+	comprintf("\tmov_l_rr(hi,dst);\n"
+		  "\tif (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);\n"
+		  "\tx86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));\n"
+		  "\tlive_flags();\n"
+		  "\tif ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);\n");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh) */
 	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());

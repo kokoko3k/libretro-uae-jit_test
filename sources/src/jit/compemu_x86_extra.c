@@ -6,6 +6,615 @@
  */
 #ifndef CPU_arm64
 
+uae_u32 REGPARAM2 op_4c00_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dst=dstreg;
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c10_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=dodgy?scratchie++:dstreg+8;
+	if (dodgy) 
+		mov_l_rr(dsta,dstreg+8);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c18_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	mov_l_rr(dsta,dstreg+8);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	lea_l_brr(dstreg+8,dstreg+8,4);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c20_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{{	int dsta=dodgy?scratchie++:dstreg+8;
+	lea_l_brr(dstreg+8,dstreg+8,-4);
+	if (dodgy) 
+	mov_l_rr(dsta,8+dstreg);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c28_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	mov_l_rr(dsta,8+dstreg);
+	lea_l_brr(dsta,dsta,(uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c30_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	calc_disp_ea_020(dstreg+8,comp_get_iword((m68k_pc_offset+=2)-2),dsta,scratchie);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c38_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta = scratchie++;
+	mov_l_ri(dsta,(uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c39_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta = scratchie++;
+	mov_l_ri(dsta,comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c3a_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_s32 dstreg = 2;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	uae_u32 address=start_pc+((char *)comp_pc_p-(char *)start_pc_p)+m68k_pc_offset;
+	uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
+	mov_l_ri(dsta,address+PC16off);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c3b_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_s32 dstreg = 3;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int pctmp=scratchie++;
+	int dsta=scratchie++;
+	uae_u32 address=start_pc+((char *)comp_pc_p-(char *)start_pc_p)+m68k_pc_offset;
+{	mov_l_ri(pctmp,address);
+	calc_disp_ea_020(pctmp,comp_get_iword((m68k_pc_offset+=2)-2),dsta,scratchie);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c3c_0_comp_ff(uae_u32 opcode) /* MULL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword((m68k_pc_offset+=2)-2);
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dst = scratchie++;
+	mov_l_ri(dst,comp_get_ilong((m68k_pc_offset+=4)-4));
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	int t3=scratchie++;
+	int hi=scratchie++;
+	mov_l_rr(hi,dst);
+	if (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);
+	x86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));
+	live_flags();
+	if ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);
+}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c40_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dst=dstreg;
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c50_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=dodgy?scratchie++:dstreg+8;
+	if (dodgy) 
+		mov_l_rr(dsta,dstreg+8);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c58_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	mov_l_rr(dsta,dstreg+8);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	lea_l_brr(dstreg+8,dstreg+8,4);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c60_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{{	int dsta=dodgy?scratchie++:dstreg+8;
+	lea_l_brr(dstreg+8,dstreg+8,-4);
+	if (dodgy) 
+	mov_l_rr(dsta,8+dstreg);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c68_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	mov_l_rr(dsta,8+dstreg);
+	lea_l_brr(dsta,dsta,(uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c70_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dstreg = opcode & 7;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	calc_disp_ea_020(dstreg+8,comp_get_iword((m68k_pc_offset+=2)-2),dsta,scratchie);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c78_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta = scratchie++;
+	mov_l_ri(dsta,(uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c79_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta = scratchie++;
+	mov_l_ri(dsta,comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c7a_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_s32 dstreg = 2;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dsta=scratchie++;
+	uae_u32 address=start_pc+((char *)comp_pc_p-(char *)start_pc_p)+m68k_pc_offset;
+	uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
+	mov_l_ri(dsta,address+PC16off);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c7b_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_s32 dstreg = 3;
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int pctmp=scratchie++;
+	int dsta=scratchie++;
+	uae_u32 address=start_pc+((char *)comp_pc_p-(char *)start_pc_p)+m68k_pc_offset;
+{	mov_l_ri(pctmp,address);
+	calc_disp_ea_020(pctmp,comp_get_iword((m68k_pc_offset+=2)-2),dsta,scratchie);
+{	int dst=scratchie++;
+	readlong(dsta,dst,scratchie);
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
+uae_u32 REGPARAM2 op_4c7c_0_comp_ff(uae_u32 opcode) /* DIVL */
+{
+	uae_u32 dodgy=0;
+	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
+	m68k_pc_offset+=2;
+{	uae_u8 scratchie=S1;
+	uae_u16 extra=comp_get_iword(m68k_pc_offset);
+	if (extra&0x400) { FAIL(1); return 0; }
+	m68k_pc_offset+=2;
+	int r2=(extra>>12)&7;
+	int r3=(extra&7);
+{	int dst = scratchie++;
+	mov_l_ri(dst,comp_get_ilong((m68k_pc_offset+=4)-4));
+	x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);
+	dont_care_flags();
+{	int t1=scratchie++;
+	int t2=scratchie++;
+	x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);
+	live_flags();
+}}}	 if (m68k_pc_offset>100) sync_m68k_pc();
+	if (failure)  m68k_pc_offset=m68k_pc_offset_thisinst;
+return 0;
+}
+
 uae_u32 REGPARAM2 op_58c0_0_comp_ff(uae_u32 opcode) /* Scc */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -2912,6 +3521,28 @@ return 0;
 }
 
 static const struct comptbl x86_extra_tbl[] = {
+	{ op_4c00_0_comp_ff, 19456, 0x00000002 }, /* MULL */
+	{ op_4c10_0_comp_ff, 19472, 0x00000002 }, /* MULL */
+	{ op_4c18_0_comp_ff, 19480, 0x00000002 }, /* MULL */
+	{ op_4c20_0_comp_ff, 19488, 0x00000002 }, /* MULL */
+	{ op_4c28_0_comp_ff, 19496, 0x00000002 }, /* MULL */
+	{ op_4c30_0_comp_ff, 19504, 0x00000002 }, /* MULL */
+	{ op_4c38_0_comp_ff, 19512, 0x00000002 }, /* MULL */
+	{ op_4c39_0_comp_ff, 19513, 0x00000002 }, /* MULL */
+	{ op_4c3a_0_comp_ff, 19514, 0x00000002 }, /* MULL */
+	{ op_4c3b_0_comp_ff, 19515, 0x00000002 }, /* MULL */
+	{ op_4c3c_0_comp_ff, 19516, 0x00000002 }, /* MULL */
+	{ op_4c40_0_comp_ff, 19520, 0x00000000 }, /* DIVL */
+	{ op_4c50_0_comp_ff, 19536, 0x00000000 }, /* DIVL */
+	{ op_4c58_0_comp_ff, 19544, 0x00000000 }, /* DIVL */
+	{ op_4c60_0_comp_ff, 19552, 0x00000000 }, /* DIVL */
+	{ op_4c68_0_comp_ff, 19560, 0x00000002 }, /* DIVL */
+	{ op_4c70_0_comp_ff, 19568, 0x00000002 }, /* DIVL */
+	{ op_4c78_0_comp_ff, 19576, 0x00000002 }, /* DIVL */
+	{ op_4c79_0_comp_ff, 19577, 0x00000002 }, /* DIVL */
+	{ op_4c7a_0_comp_ff, 19578, 0x00000002 }, /* DIVL */
+	{ op_4c7b_0_comp_ff, 19579, 0x00000002 }, /* DIVL */
+	{ op_4c7c_0_comp_ff, 19580, 0x00000002 }, /* DIVL */
 	{ op_58c0_0_comp_ff, 22720, 0x00000000 }, /* Scc */
 	{ op_58c8_0_comp_ff, 22728, 0x00000007 }, /* DBcc */
 	{ op_58d0_0_comp_ff, 22736, 0x00000000 }, /* Scc */
