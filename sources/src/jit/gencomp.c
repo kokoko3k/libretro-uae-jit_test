@@ -1423,6 +1423,26 @@ gen_opcode (unsigned long int opcode)
 	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
 	break;
      case i_SBCD:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
+	isaddx;
+	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
+	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
+	start_brace();
+	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
+	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
+	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
+		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
+		  "\tzero_extend_8_rr(in1,dst);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
+		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
+		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
+		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
+		  "\tmov_b_rr(dst,out);\n"
+		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 1);
+	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh) */
 	isaddx;
@@ -1469,6 +1489,26 @@ gen_opcode (unsigned long int opcode)
 	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
 	break;
      case i_ABCD:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
+	isaddx;
+	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
+	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
+	start_brace();
+	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
+	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
+	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
+		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
+		  "\tzero_extend_8_rr(in1,dst);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
+		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
+		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
+		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
+		  "\tmov_b_rr(dst,out);\n"
+		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 0);
+	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh) */
 	isaddx;
@@ -1504,6 +1544,24 @@ gen_opcode (unsigned long int opcode)
 	break;
 
      case i_NBCD:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
+	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
+	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
+	start_brace();
+	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
+	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
+	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
+		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
+		  "\tzero_extend_8_rr(in1,src);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
+		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
+		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
+		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
+		  "\tmov_b_rr(src,out);\n"
+		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 2);
+	genastore ("src", curi->smode, "srcreg", curi->size, "src");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh) */
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);

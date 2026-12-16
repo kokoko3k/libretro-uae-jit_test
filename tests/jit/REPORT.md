@@ -201,3 +201,13 @@ the flags are not touched. TAS: same generic code as AArch64 (not atomic). Full 
 916800 cases, 0 failures on Linux64, Linux32, Win64, Win32 (wine); late test (zero divisor, DIVL zero and
 overflow, CHK out of bounds) 72 cases, 0 failures. Selftest operand fixes: PC-relative operands of
 CHK/DIVU/DIVS no longer read the instruction's own bytes. Games as before (known AB3D2/Breathless only).
+
+## x86 group 5: ABCD, SBCD, NBCD (2026-12-16)
+The decimal arithmetic is done by a small C function called from the block (x86_bcd_calc, same formulas as
+gencpu.c for the 68020: N and V computed, Z only cleared); the block packs dst/src/old Z/X, calls it, and
+rebuilds N,Z (test), V (rotate into OF) and C (bt) from the packed result. These instructions are rare, so
+the call cost does not matter. The 32 bit hosts needed the function declared REGPARAM (arguments in
+registers) and fewer scratch registers: only 12 exist (S1..S12), ABCD -(An),-(An) with 8 extra temporaries
+overflowed them. Full selftest 3362 opcodes, 1008600 cases, 0 failures on Linux64, Linux32, Win64, Win32
+(wine). Games: identical to no-JIT except the known AB3D2/Breathless differences; Lionheart and Jim Power
+identical on all four platforms.

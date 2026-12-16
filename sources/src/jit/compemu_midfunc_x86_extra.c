@@ -330,6 +330,106 @@ void x86_chk_exit(uae_u32 opcode, int dst, int src, W4 t, W4 u, uae_u32 pc_off, 
 }
 
 /*
+ * ABCD / SBCD / NBCD.  The arithmetic is done by a C function (a call from the block: these
+ * instructions are rare), the same formulas as gencpu.c for the 68020 (N and V computed, Z only
+ * cleared).  in1 = dst | src << 8 | oldZ << 16 | X << 17, in2 = 0 ABCD, 1 SBCD, 2 NBCD (dst = src).
+ * Result: bits 0-7 the byte, bit 8 = "Z is cleared", bit 9 = V, bit 10 = C, bit 15 = N.
+ */
+uae_u32 REGPARAM x86_bcd_calc(uae_u32 in1, uae_u32 mode)
+{
+	uae_u16 d = in1 & 0xff, s = (in1 >> 8) & 0xff;
+	int zo = (in1 >> 16) & 1, x = (in1 >> 17) & 1;
+	uae_u16 newv, tmp_newv;
+	int c, v;
+
+	if (mode == 0) {
+		uae_u16 newv_lo = (s & 0xF) + (d & 0xF) + x;
+		uae_u16 newv_hi = (s & 0xF0) + (d & 0xF0);
+		newv = tmp_newv = newv_hi + newv_lo;
+		if (newv_lo > 9) newv += 6;
+		c = (newv & 0x3F0) > 0x90;
+		if (c) newv += 0x60;
+		v = (tmp_newv & 0x80) == 0 && (newv & 0x80) != 0;
+	} else if (mode == 1) {
+		uae_u16 newv_lo = (d & 0xF) - (s & 0xF) - x;
+		uae_u16 newv_hi = (d & 0xF0) - (s & 0xF0);
+		int bcd = 0;
+		newv = tmp_newv = newv_hi + newv_lo;
+		if (newv_lo & 0xF0) { newv -= 6; bcd = 6; }
+		if ((((d & 0xFF) - (s & 0xFF) - x) & 0x100) > 0xFF) newv -= 0x60;
+		c = (((d & 0xFF) - (s & 0xFF) - bcd - x) & 0x300) > 0xFF;
+		v = (tmp_newv & 0x80) != 0 && (newv & 0x80) == 0;
+	} else {
+		uae_u16 newv_lo = -(s & 0xF) - x;
+		uae_u16 newv_hi = -(s & 0xF0);
+		if (newv_lo > 9) newv_lo -= 6;
+		newv = tmp_newv = newv_hi + newv_lo;
+		c = (newv & 0x1F0) > 0x90;
+		if (c) newv -= 0x60;
+		v = (tmp_newv & 0x80) != 0 && (newv & 0x80) == 0;
+	}
+	uae_u32 res = newv & 0xff;
+	uae_u32 clearz = (res != 0) || !zo;
+	return res | (clearz << 8) | (v << 9) | (c << 10) | ((res & 0x80) << 8);
+}
+
+/* out = x86_bcd_calc(in1, in2): a C call like call_r_11 (clobbers the flags, saved first) */
+void x86_bcd_call(W4 out, R4 in1, R4 in2)
+{
+	clobber_flags();
+	remove_all_offsets();
+	if (out != in1 && out != in2)
+		COMPCALL(forget_about)(out);
+	in1 = readreg_specific(in1, 4, REG_PAR1);
+	in2 = readreg_specific(in2, 4, REG_PAR2);
+	prepare_for_call_1();
+#if USE_NORMAL_CALLING_CONVENTION
+	raw_push_l_r(in2);
+	raw_push_l_r(in1);
+#endif
+	unlock(in1);
+	unlock(in2);
+	prepare_for_call_2();
+	raw_call(VALUE_TO_PTR(x86_bcd_calc));
+#if USE_NORMAL_CALLING_CONVENTION
+	raw_inc_sp(8);
+#endif
+	live.nat[REG_RESULT].holds[0] = out;
+	live.nat[REG_RESULT].nholds = 1;
+	live.nat[REG_RESULT].touched = touchcnt++;
+	live.state[out].realreg = REG_RESULT;
+	live.state[out].realind = 0;
+	live.state[out].val = 0;
+	live.state[out].validsize = 4;
+	live.state[out].dirtysize = 4;
+	set_status(out, DIRTY);
+}
+
+/* the 68k flags from the packed result: N, Z with test, V into OF with a rotate of 0/1, then C with bt */
+void x86_bcd_flags(R4 o, W4 t, W4 u, W4 w)
+{
+	o = readreg(o, 4);
+	u = writereg(u, 1);
+	w = writereg(w, 4);
+	t = writereg(t, 4);
+	raw_mov_l_rr(u, o);
+	raw_shrl_l_ri(u, 9);
+	raw_and_l_ri(u, 1);
+	raw_mov_l_rr(w, o);
+	raw_shrl_l_ri(w, 10);
+	raw_and_l_ri(w, 1);
+	raw_mov_l_rr(t, o);
+	raw_and_l_ri(t, 0x8100);
+	raw_test_w_rr(t, t);          /* N = bit 15, Z = nothing set; V = C = 0 */
+	raw_ror_b_ri(u, 1);           /* OF = V */
+	raw_bt_l_ri(w, 0);            /* CF = C */
+	unlock(t);
+	unlock(w);
+	unlock(u);
+	unlock(o);
+}
+
+/*
  * Leave the block through the interpreter: write back the registers, let the
  * interpreter run the instruction (it takes the exception) and go on with the
  * next block.  The code is emitted inline and jumped over by the caller; the
