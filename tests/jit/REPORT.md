@@ -194,3 +194,10 @@ Games: identical to no-JIT except the known AB3D2/Breathless differences. AB3D2 
 transient differences of small brightness (max 55/765 in the 3D view) that appear and disappear between
 frames 800-1100, 1700-2100, 3400-4000, also between the JIT with and without the new instructions;
 the scene is the same: animation phase, not corruption.
+
+## x86 group 4: CHK and TAS (2026-12-16)
+CHK.W/CHK.L: out of bounds (Dn < 0 or Dn > src) leaves the block through the interpreter (exception 6);
+the flags are not touched. TAS: same generic code as AArch64 (not atomic). Full selftest 3056 opcodes,
+916800 cases, 0 failures on Linux64, Linux32, Win64, Win32 (wine); late test (zero divisor, DIVL zero and
+overflow, CHK out of bounds) 72 cases, 0 failures. Selftest operand fixes: PC-relative operands of
+CHK/DIVU/DIVS no longer read the instruction's own bytes. Games as before (known AB3D2/Breathless only).

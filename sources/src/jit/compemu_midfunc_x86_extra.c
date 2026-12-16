@@ -297,6 +297,39 @@ void x86_divl32(RW4 dq, int dr, R4 s, W4 t, W4 u, IMM is_signed)
 }
 
 /*
+ * CHK: when dst < 0 or dst > src (signed, bits = 16 or 32) the interpreter takes exception 6;
+ * the flags are not touched otherwise (they are saved to memory first, the compares destroy them).
+ * t, u are scratch.
+ */
+static void x86_interp_stub(uae_u32 opcode, uae_u32 pc_off);
+void x86_chk_exit(uae_u32 opcode, int dst, int src, W4 t, W4 u, uae_u32 pc_off, IMM bits)
+{
+	clobber_flags();
+	int d = readreg(dst, 4);
+	int s = readreg(src, 4);
+	t = writereg(t, 4);
+	u = writereg(u, 4);
+	if (bits == 16) {
+		raw_sign_extend_16_rr(t, d);
+		raw_sign_extend_16_rr(u, s);
+	} else {
+		raw_mov_l_rr(t, d);
+		raw_mov_l_rr(u, s);
+	}
+	raw_cmp_l(t, u);
+	uae_u8 *over = x86x_jcc32(NATIVE_CC_GT);       /* dst > src */
+	raw_test_l_rr(t, t);
+	uae_u8 *ok = x86x_jcc32(NATIVE_CC_PL);         /* dst >= 0: in bounds */
+	unlock(u);
+	unlock(t);
+	unlock(s);
+	unlock(d);
+	x86x_patch32(over);
+	x86_interp_stub(opcode, pc_off);
+	x86x_patch32(ok);
+}
+
+/*
  * Leave the block through the interpreter: write back the registers, let the
  * interpreter run the instruction (it takes the exception) and go on with the
  * next block.  The code is emitted inline and jumped over by the caller; the
@@ -579,12 +612,19 @@ static void x86_selftest(void)
 				}
 				for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] |= 1;
 			}
+			if (tid->mnemo == i_CHK) {
+				/* out of bounds is exception 6 through the interpreter: the games test that; here 0 <= Dn <= src */
+				in_regs[(real >> 9) & 7] = 0;
+				if (tid->smode == Dreg) in_regs[real & 7] &= 0x7fff7fff;
+				for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] &= 0x7f;
+			}
 			in_cznv = x86_rnd() & 0xC101;
 			in_x = x86_rnd() & 1;
 			uae_u32 rimm = x86_rnd_value();
 			buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
 			if (tid->smode == Ad16 || tid->smode == PC16) {
 				uae_u32 d = ((x86_rnd() % 0x200) - 0x100) & ~1u;
+				if ((tid->mnemo == i_CHK || tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) && tid->smode == PC16) d = (0x10 + (x86_rnd() % 0xf0)) & ~1u;   /* not the instruction bytes */
 				buf[2] = d >> 8; buf[3] = d;
 			} else if (tid->smode == absw) {
 				uae_u32 a = 0x4100 + (x86_rnd() & 0x3ef0);
@@ -594,15 +634,18 @@ static void x86_selftest(void)
 				buf[2] = a >> 24; buf[3] = a >> 16; buf[4] = a >> 8; buf[5] = a;
 			} else if (tid->smode == Ad8r || tid->smode == PC8r) {
 				int idx;
-				do { idx = x86_rnd() & 15; } while (idx == 8 + (real & 7) || idx == 15);
+				do { idx = x86_rnd() & 15; } while (idx == 8 + (real & 7) || idx == 15 || (tid->mnemo == i_CHK && idx == ((real >> 9) & 7)));
 				bool lng = x86_rnd() & 1;
 				in_regs[idx] = lng ? (uae_u32)((int)(x86_rnd() % 64) - 32) : ((x86_rnd() & 0xffff0000) | (((int)(x86_rnd() % 64) - 32) & 0xffff));
 				uae_u32 ext = (idx << 12) | (lng ? 0x800 : 0) | ((x86_rnd() & 3) << 9) | (x86_rnd() & 0xff);
+				if ((tid->mnemo == i_CHK || tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) && tid->smode == PC8r)
+					ext = (ext & ~0x6ffu) | (0x50 + (x86_rnd() & 0x1f));   /* no index scale; the operand is not the instruction bytes */
 				buf[2] = ext >> 8; buf[3] = ext;
 			}
 			if ((tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) && tid->smode == imm) {
 				if (!(buf[2] | buf[3])) buf[3] = 1;
 			}
+			if (tid->mnemo == i_CHK && tid->smode == imm) { buf[2] &= 0x7f; buf[3] &= 0x7f; buf[4] &= 0x7f; }
 			if ((tid->smode == PC16 || tid->smode == PC8r) && (!buf[2] && !buf[3]))
 				buf[3] = 4;                                   /* not its own displacement word (zero) */
 			if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS)
@@ -738,10 +781,12 @@ static void x86_selftest_late(void)
 	popall_do_nothing = leave;
 	uae_u32 save_vec = get_long(0x14);
 	put_long(0x14, 0x10200);   /* exception 5 vector: somewhere in chip RAM */
-	for (int k = 0; k < 7; k++) {
+	uae_u32 save_vec6 = get_long(0x18);
+	put_long(0x18, 0x10200);   /* exception 6 (CHK) */
+	for (int k = 0; k < 9; k++) {
 		/* DIVU/DIVS.W D1,D0 and (A1),D0; DIVU.L, DIVS.L D1,D0 by zero; DIVS.L 0x80000000 / -1 */
-		static const uae_u16 ops[7] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41 };
-		static const uae_u16 exts[7] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800 };
+		static const uae_u16 ops[9] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41, 0x4181, 0x4181 };   /* the last two: CHK.W D1,D0 out of bounds */
+		static const uae_u16 exts[9] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800, 0, 0 };
 		uae_u32 real = ops[k];
 		for (int c = 0; c < 8; c++) {
 			uae_u32 in_regs[16], out_regs[2][16], out_pc[2];
@@ -755,6 +800,8 @@ static void x86_selftest_late(void)
 				in_regs[1] = k == 6 ? 0xffffffff : 0;
 				if (k == 6) in_regs[0] = 0x80000000;
 			}
+			if (k == 7) { in_regs[0] = 5; in_regs[1] = 2; }                 /* D0 > D1 */
+			if (k == 8) { in_regs[0] = 0xfffffffe; in_regs[1] = 0x10; }     /* D0 < 0 */
 			for (int j = 0; j < X86_TM_SIZE; j++)
 				x86_tm_ref[j] = (j >= 0x10140 - X86_TM_BASE && j < 0x10150 - X86_TM_BASE) ? 0 : x86_rnd();
 			for (int pass = 0; pass < 2; pass++) {
@@ -802,6 +849,7 @@ static void x86_selftest_late(void)
 		}
 	}
 	put_long(0x14, save_vec);
+	put_long(0x18, save_vec6);
 	popall_do_nothing = save_pdn;
 	x86_extra_log("X86 SELFTEST div0: %d cases, %d failures\n", cases, fails);
 	memcpy(nbuf, buf_save, 16);

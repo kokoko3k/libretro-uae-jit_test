@@ -2213,6 +2213,15 @@ gen_opcode (unsigned long int opcode)
 	genastore ("dst", curi->dmode, "dstreg", sz_long, "dst");
 	break;
      case i_CHK:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): out of bounds leaves the block through the interpreter */
+	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
+	start_brace();
+	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n");
+	comprintf("\tx86_chk_exit(opcode,dst,src,t1,t2,m68k_pc_offset_thisinst,%d);\n", curi->size == sz_long ? 32 : 16);
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): out of bounds leaves the block through the interpreter */
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
@@ -3403,8 +3412,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_TAS:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): not atomic, as the rest of the emulation */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 extra (see gen_*_extra.sh): not atomic, as the rest of the emulation */
 	comprintf("\tdont_care_flags();\n");
 	genamode (curi->smode, "srcreg", sz_byte, "src", 1, 0);
 	start_brace();
