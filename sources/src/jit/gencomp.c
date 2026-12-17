@@ -2292,6 +2292,48 @@ gen_opcode (unsigned long int opcode)
 	break;
 
      case i_CHK2:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): CHK2/CMP2.  Z = (Rn == lo || Rn == hi), C = (Rn < lo || Rn > hi), N and V are
+	   kept; out of bounds with the CHK2 bit leaves the block through the interpreter (exception 6).  Only 12 scratch
+	   registers exist: lo, hi, a2 and the temporaries are reused. */
+	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
+	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
+	start_brace();
+	comprintf("\tint lo=scratchie++;\n\tint hi=scratchie++;\n\tint a2=scratchie++;\n"
+		  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n"
+		  "\tint t4=scratchie++;\n\tint t5=scratchie++;\n\tint rg=(extra>>12)&15;\n");
+	switch (curi->size) {
+	 case sz_byte:
+	    comprintf("\treadbyte(dsta,lo,scratchie);\n\tsign_extend_8_rr(lo,lo);\n"
+		      "\tlea_l_brr(a2,dsta,1);\n\treadbyte(a2,hi,scratchie);\n\tsign_extend_8_rr(hi,hi);\n");
+	    comprintf("\tif (extra&0x8000) mov_l_rr(t1,rg); else sign_extend_8_rr(t1,rg);\n");
+	    break;
+	 case sz_word:
+	    comprintf("\treadword(dsta,lo,scratchie);\n\tsign_extend_16_rr(lo,lo);\n"
+		      "\tlea_l_brr(a2,dsta,2);\n\treadword(a2,hi,scratchie);\n\tsign_extend_16_rr(hi,hi);\n");
+	    comprintf("\tif (extra&0x8000) mov_l_rr(t1,rg); else sign_extend_16_rr(t1,rg);\n");
+	    break;
+	 default:
+	    comprintf("\treadlong(dsta,lo,scratchie);\n"
+		      "\tlea_l_brr(a2,dsta,4);\n\treadlong(a2,hi,scratchie);\n");
+	    comprintf("\tmov_l_rr(t1,rg);\n");
+	    break;
+	}
+	/* N and V of the host flags, then the two compares, each followed by its setcc (x86 condition codes) */
+	comprintf("\tmake_flags_live();\n\tsetcc(t2,8);\n\tsetcc(t3,0);\n"
+		  "\tcmp_l(t1,lo);\n\tsetcc(t4,5);\n\tsetcc(t5,12);\n"
+		  "\tcmp_l(t1,hi);\n\tsetcc(a2,5);\n\tsetcc(lo,15);\n");
+	/* pack: bit 15 N, bit 10 C, bit 9 V, bit 8 "Z is clear" for x86_bcd_flags */
+	comprintf("\tzero_extend_8_rr(t2,t2);\n\tshll_l_ri(t2,15);\n"
+		  "\tzero_extend_8_rr(t3,t3);\n\tshll_l_ri(t3,9);\n\tor_l(t2,t3);\n"
+		  "\tzero_extend_8_rr(t4,t4);\n\tzero_extend_8_rr(a2,a2);\n\tand_l(t4,a2);\n\tshll_l_ri(t4,8);\n\tor_l(t2,t4);\n"
+		  "\tzero_extend_8_rr(t5,t5);\n\tzero_extend_8_rr(lo,lo);\n\tor_l(t5,lo);\n\tshll_l_ri(t5,10);\n\tor_l(t2,t5);\n"
+		  "\tx86_bcd_flags(t2,t1,t3,t4);\n\tlive_flags();\n");
+	comprintf("\tif (extra&0x800) x86_chk2_exit(opcode,m68k_pc_offset_thisinst);\n");
+	comprintf("\tforget_about(lo);\n\tforget_about(hi);\n\tforget_about(a2);\n\tforget_about(t1);\n"
+		  "\tforget_about(t2);\n\tforget_about(t3);\n\tforget_about(t4);\n\tforget_about(t5);\n");
+	break;
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): CHK2 out of bounds leaves the block through the interpreter */
 	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
@@ -3412,8 +3454,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_PACK:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_*_extra.sh): generic midfuncs only */
 	comprintf("\tuae_u16 adj=%s;\n",gen_nextiword());
 	if (curi->smode==Dreg) {
 	    genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);
@@ -3438,8 +3480,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_UNPK:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_*_extra.sh): generic midfuncs only */
 	comprintf("\tuae_u16 adj=%s;\n",gen_nextiword());
 	if (curi->smode==Dreg) {
 	    genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);

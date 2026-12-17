@@ -211,3 +211,13 @@ registers) and fewer scratch registers: only 12 exist (S1..S12), ABCD -(An),-(An
 overflowed them. Full selftest 3362 opcodes, 1008600 cases, 0 failures on Linux64, Linux32, Win64, Win32
 (wine). Games: identical to no-JIT except the known AB3D2/Breathless differences; Lionheart and Jim Power
 identical on all four platforms.
+
+## x86 group 6: PACK, UNPK, CHK2 (2026-12-16)
+PACK/UNPK use only generic midfuncs (enabled for x86 with the same generator code as AArch64). CHK2/CMP2:
+the bounds are compared in the block; N and V of the host flags are captured first, Z/C computed with
+setcc after each compare, then all four flags are rebuilt as an EFLAGS image loaded with popf
+(x86_bcd_flags, now also used by ABCD/SBCD/NBCD: N, Z, C, V are independent, which test/bt cannot give;
+the first version, which used test for N/Z, was wrong whenever N and Z were set together). With the
+CHK2 bit, out of bounds leaves the block through the interpreter (exception 6): tested in the late test
+(2 new cases, 88 total). Full selftest 3702 opcodes, 1110600 cases, 0 failures on Linux64, Linux32, Win64,
+Win32 (wine). Games identical to no-JIT except known AB3D2/Breathless; Lionheart identical on all four.

@@ -329,6 +329,14 @@ void x86_chk_exit(uae_u32 opcode, int dst, int src, W4 t, W4 u, uae_u32 pc_off, 
 	x86x_patch32(ok);
 }
 
+/* CHK2 with the CHK2 bit: the host carry is the 68k C flag; out of bounds leaves the block through the interpreter */
+void x86_chk2_exit(uae_u32 opcode, uae_u32 pc_off)
+{
+	uae_u8 *ok = x86x_jcc32(3);        /* jnc: in bounds, go on */
+	x86_interp_stub(opcode, pc_off);
+	x86x_patch32(ok);
+}
+
 /*
  * ABCD / SBCD / NBCD.  The arithmetic is done by a C function (a call from the block: these
  * instructions are rare), the same formulas as gencpu.c for the 68020 (N and V computed, Z only
@@ -405,27 +413,36 @@ void x86_bcd_call(W4 out, R4 in1, R4 in2)
 	set_status(out, DIRTY);
 }
 
-/* the 68k flags from the packed result: N, Z with test, V into OF with a rotate of 0/1, then C with bt */
+/*
+ * The 68k flags from a packed value o (bit 15 N, bit 10 C, bit 9 V, bit 8 "Z is clear"): the host EFLAGS
+ * image is built in t and loaded with popf (N, Z, C, V are independent, which no single test/bt can give).
+ * u is a second scratch; o is not changed.
+ */
 void x86_bcd_flags(R4 o, W4 t, W4 u, W4 w)
 {
 	o = readreg(o, 4);
-	u = writereg(u, 1);
-	w = writereg(w, 4);
 	t = writereg(t, 4);
-	raw_mov_l_rr(u, o);
-	raw_shrl_l_ri(u, 9);
-	raw_and_l_ri(u, 1);
-	raw_mov_l_rr(w, o);
-	raw_shrl_l_ri(w, 10);
-	raw_and_l_ri(w, 1);
+	u = writereg(u, 4);
 	raw_mov_l_rr(t, o);
-	raw_and_l_ri(t, 0x8100);
-	raw_test_w_rr(t, t);          /* N = bit 15, Z = nothing set; V = C = 0 */
-	raw_ror_b_ri(u, 1);           /* OF = V */
-	raw_bt_l_ri(w, 0);            /* CF = C */
-	unlock(t);
-	unlock(w);
+	raw_shrl_l_ri(t, 8);
+	raw_and_l_ri(t, 0x80);                /* N -> SF */
+	raw_mov_l_rr(u, o);
+	raw_and_l_ri(u, 0x100);
+	raw_xor_l_ri(u, 0x100);
+	raw_shrl_l_ri(u, 2);                  /* Z = not "Z is clear" -> ZF */
+	raw_or_l(t, u);
+	raw_mov_l_rr(u, o);
+	raw_and_l_ri(u, 0x200);
+	raw_shll_l_ri(u, 2);                  /* V -> OF */
+	raw_or_l(t, u);
+	raw_mov_l_rr(u, o);
+	raw_shrl_l_ri(u, 10);
+	raw_and_l_ri(u, 1);                   /* C -> CF */
+	raw_or_l(t, u);
+	raw_push_l_r(t);
+	raw_popfl();
 	unlock(u);
+	unlock(t);
 	unlock(o);
 }
 
@@ -750,7 +767,7 @@ static void x86_selftest(void)
 				buf[3] = 4;                                   /* not its own displacement word (zero) */
 			if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS)
 				buf[4] |= 1;
-			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL) {
+			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL || tid->mnemo == i_CHK2) {
 				/* the extension word comes first, the operand (dmode) after it */
 				uae_u32 r2 = x86_rnd_value();
 				int dm = tid->dmode;
@@ -775,6 +792,17 @@ static void x86_selftest(void)
 				}
 				uae_u32 ex = (rimm >> 16) & 0x7c07;   /* Dl, signed, 64 bit, Dh: the reserved bits are zero */
 				buf[2] = ex >> 8; buf[3] = ex;
+				if (tid->mnemo == i_CHK2) {
+					/* Rn (A/D bit and number); the CHK2 bit (exception 6 when out of bounds) is left clear: that exit is
+					   tested in the late test.  Half of the cases use tiny bounds and values so that Z is seen too. */
+					ex = (rimm >> 16) & 0xf000; buf[2] = ex >> 8; buf[3] = ex;
+					if (c & 2) {
+						for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] &= 0x83;
+						int rn = (ex >> 12) & 15;
+						if (rn < 8 && dm != Ad8r && dm != PC8r)   /* never an address or index register */
+						in_regs[rn] = (x86_rnd() & 0xffffff00) | (x86_rnd() & 3) | ((x86_rnd() & 1) ? 0x80 : 0);
+					}
+				}
 				if (tid->mnemo == i_DIVL) {
 					ex &= ~0x400u; buf[2] = ex >> 8;   /* the 64 bit dividend form stays in the interpreter */
 					/* no zero divisor (exception) and no 0x80000000 / -1 (both leave the block through the
@@ -883,10 +911,10 @@ static void x86_selftest_late(void)
 	put_long(0x14, 0x10200);   /* exception 5 vector: somewhere in chip RAM */
 	uae_u32 save_vec6 = get_long(0x18);
 	put_long(0x18, 0x10200);   /* exception 6 (CHK) */
-	for (int k = 0; k < 9; k++) {
+	for (int k = 0; k < 11; k++) {
 		/* DIVU/DIVS.W D1,D0 and (A1),D0; DIVU.L, DIVS.L D1,D0 by zero; DIVS.L 0x80000000 / -1 */
-		static const uae_u16 ops[9] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41, 0x4181, 0x4181 };   /* the last two: CHK.W D1,D0 out of bounds */
-		static const uae_u16 exts[9] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800, 0, 0 };
+		static const uae_u16 ops[11] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41, 0x4181, 0x4181, 0x02d1, 0x02d1 };   /* 7, 8: CHK.W D1,D0 out of bounds; 9, 10: CHK2.W (A1),D0 out of bounds (0..0) */
+		static const uae_u16 exts[11] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800, 0, 0, 0x0800, 0x0800 };
 		uae_u32 real = ops[k];
 		for (int c = 0; c < 8; c++) {
 			uae_u32 in_regs[16], out_regs[2][16], out_pc[2];
@@ -902,6 +930,8 @@ static void x86_selftest_late(void)
 			}
 			if (k == 7) { in_regs[0] = 5; in_regs[1] = 2; }                 /* D0 > D1 */
 			if (k == 8) { in_regs[0] = 0xfffffffe; in_regs[1] = 0x10; }     /* D0 < 0 */
+			if (k == 9) in_regs[0] = 5;                                      /* above 0..0 */
+			if (k == 10) in_regs[0] = 0xfffffffe;                           /* below 0..0 */
 			for (int j = 0; j < X86_TM_SIZE; j++)
 				x86_tm_ref[j] = (j >= 0x10140 - X86_TM_BASE && j < 0x10150 - X86_TM_BASE) ? 0 : x86_rnd();
 			for (int pass = 0; pass < 2; pass++) {
