@@ -435,6 +435,18 @@ void x86_bf_call(W4 out, R4 in1, R4 in2)
 	set_status(out, DIRTY);
 }
 
+/* TRAPcc: val is 0 when the condition holds: leave the block through the interpreter (exception 7) */
+void x86_trap_exit(uae_u32 opcode, int val, uae_u32 pc_off)
+{
+	clobber_flags();
+	val = readreg(val, 4);
+	raw_test_l_rr(val, val);
+	unlock(val);
+	uae_u8 *ok = x86x_jcc32(NATIVE_CC_NE);
+	x86_interp_stub(opcode, pc_off);
+	x86x_patch32(ok);
+}
+
 /* CHK2 with the CHK2 bit: the host carry is the 68k C flag; out of bounds leaves the block through the interpreter */
 void x86_chk2_exit(uae_u32 opcode, uae_u32 pc_off)
 {
@@ -812,7 +824,7 @@ static void x86_selftest(void)
 			continue;
 		const struct instr *tid = &table68k[op];
 		if (tid->mnemo == i_Bcc || tid->mnemo == i_DBcc || tid->mnemo == i_RTS || tid->mnemo == i_BSR ||
-				tid->mnemo == i_JSR || tid->mnemo == i_JMP || tid->mnemo == i_RTD || tid->mnemo == i_TRAPcc)
+				tid->mnemo == i_JSR || tid->mnemo == i_JMP || tid->mnemo == i_RTD)
 			continue;   /* they end the block: covered by running the games */
 		if (!compfunctbl[op] || prop[op].is_jump || (!x86_is_extra[op] && !getenv("PUAE_X86_SELFTEST_ALL")))
 			continue;   /* only the translations of this file, unless asked for all */
@@ -843,8 +855,37 @@ static void x86_selftest(void)
 			}
 			in_cznv = x86_rnd() & 0xC101;
 			in_x = x86_rnd() & 1;
+			if (tid->mnemo == i_TRAPcc || tid->mnemo == i_TRAPV) {
+				/* a trap is exception 7 through the interpreter (late test): here only the cases that do not trap */
+				int nn = (in_cznv >> 15) & 1, zz = (in_cznv >> 14) & 1, vv = in_cznv & 1, cc_ = (in_cznv >> 8) & 1;   /* x86 layout: V bit 0, C bit 8 */
+				int cond = tid->mnemo == i_TRAPV ? 9 : tid->cc;
+				bool taken = false;
+				switch (cond) {
+				case 0: taken = true; break;            case 1: taken = false; break;
+				case 2: taken = !cc_ && !zz; break;     case 3: taken = cc_ || zz; break;
+				case 4: taken = !cc_; break;            case 5: taken = cc_; break;
+				case 6: taken = !zz; break;             case 7: taken = zz; break;
+				case 8: taken = !vv; break;             case 9: taken = vv; break;
+				case 10: taken = !nn; break;            case 11: taken = nn; break;
+				case 12: taken = nn == vv; break;       case 13: taken = nn != vv; break;
+				case 14: taken = !zz && nn == vv; break; default: taken = zz || nn != vv; break;
+				}
+				if (taken)
+					continue;
+			}
 			uae_u32 rimm = x86_rnd_value();
 			buf[2] = rimm >> 24; buf[3] = rimm >> 16; buf[4] = rimm >> 8; buf[5] = rimm;
+			if (tid->mnemo == i_CAS2) {
+				/* two extension words: Rn (address registers only), Du, Dc each; half of the cases compare equal */
+				uae_u32 e1 = 0x8000 | ((x86_rnd() & 7) << 12) | ((x86_rnd() & 7) << 6) | (x86_rnd() & 7);
+				uae_u32 e2 = 0x8000 | ((x86_rnd() & 7) << 12) | ((x86_rnd() & 7) << 6) | (x86_rnd() & 7);
+				buf[2] = e1 >> 8; buf[3] = e1; buf[4] = 0; buf[5] = 0; buf[4] = e2 >> 8; buf[5] = e2;
+				for (int k = 0; k < 16; k++) in_regs[k] = (k >= 8) ? 0x10100 + (x86_rnd() & 0x3ff0) : in_regs[k];
+				if (c & 2) {
+					for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] = 0;
+					if (c & 4) for (int k = 0; k < 8; k++) in_regs[k] &= (c & 8) ? 0 : 0xffffffff;
+				}
+			}
 			if (tid->smode == Ad16 || tid->smode == PC16) {
 				uae_u32 d = ((x86_rnd() % 0x200) - 0x100) & ~1u;
 				if ((tid->mnemo == i_CHK || tid->mnemo == i_DIVU || tid->mnemo == i_DIVS) && tid->smode == PC16) d = (0x10 + (x86_rnd() % 0xf0)) & ~1u;   /* not the instruction bytes */
@@ -873,7 +914,7 @@ static void x86_selftest(void)
 				buf[3] = 4;                                   /* not its own displacement word (zero) */
 			if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS)
 				buf[4] |= 1;
-			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL || tid->mnemo == i_CHK2 || (tid->mnemo == i_BFTST || tid->mnemo == i_BFEXTU || tid->mnemo == i_BFEXTS || tid->mnemo == i_BFCHG || tid->mnemo == i_BFCLR || tid->mnemo == i_BFFFO || tid->mnemo == i_BFSET || tid->mnemo == i_BFINS)) {
+			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL || tid->mnemo == i_CHK2 || tid->mnemo == i_CAS || (tid->mnemo == i_BFTST || tid->mnemo == i_BFEXTU || tid->mnemo == i_BFEXTS || tid->mnemo == i_BFCHG || tid->mnemo == i_BFCLR || tid->mnemo == i_BFFFO || tid->mnemo == i_BFSET || tid->mnemo == i_BFINS)) {
 				/* the extension word comes first, the operand (dmode) after it */
 				uae_u32 r2 = x86_rnd_value();
 				int dm = tid->dmode;
@@ -905,6 +946,14 @@ static void x86_selftest(void)
 					if ((ex & 0x800) && dm != Dreg)
 						in_regs[(ex >> 6) & 7] = (uae_u32)((int)(x86_rnd() % 129) - 64);
 				}
+				if (tid->mnemo == i_CAS) {
+					/* Du (bits 8-6), Dc (bits 2-0); half of the cases make the compare succeed (memory and Dc zero) */
+					ex = (rimm >> 16) & 0x01c7; buf[2] = ex >> 8; buf[3] = ex;
+					if (c & 2) {
+						for (int k = 0; k < X86_TM_SIZE; k++) x86_tm_ref[k] = 0;
+						if (c & 4) in_regs[ex & 7] = 0;
+					}
+				}
 				if (tid->mnemo == i_CHK2) {
 					/* Rn (A/D bit and number); the CHK2 bit (exception 6 when out of bounds) is left clear: that exit is
 					   tested in the late test.  Half of the cases use tiny bounds and values so that Z is seen too. */
@@ -930,7 +979,7 @@ static void x86_selftest(void)
 			uae_u32 out_regs[2][16], out_cznv[2], out_x[2];
 			for (int pass = 0; pass < 2; pass++) {
 				memcpy((uae_u8 *)NATMEM_OFFSET + X86_TM_BASE, x86_tm_ref, X86_TM_SIZE);
-				memcpy(nbuf, buf, 8);   /* only the instruction: PC relative operands read around it */
+				memcpy(nbuf, buf, 10);   /* only the instruction: PC relative operands read around it */
 				for (int k = 0; k < 16; k++) regs.regs[k] = in_regs[k];
 				regflags.cznv = in_cznv;
 				regflags.x = in_x << FLAGBIT_X;
@@ -1024,10 +1073,12 @@ static void x86_selftest_late(void)
 	put_long(0x14, 0x10200);   /* exception 5 vector: somewhere in chip RAM */
 	uae_u32 save_vec6 = get_long(0x18);
 	put_long(0x18, 0x10200);   /* exception 6 (CHK) */
-	for (int k = 0; k < 11; k++) {
+	uae_u32 save_vec7 = get_long(0x1c);
+	put_long(0x1c, 0x10200);   /* exception 7 (TRAPcc) */
+	for (int k = 0; k < 12; k++) {
 		/* DIVU/DIVS.W D1,D0 and (A1),D0; DIVU.L, DIVS.L D1,D0 by zero; DIVS.L 0x80000000 / -1 */
-		static const uae_u16 ops[11] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41, 0x4181, 0x4181, 0x02d1, 0x02d1 };   /* 7, 8: CHK.W D1,D0 out of bounds; 9, 10: CHK2.W (A1),D0 out of bounds (0..0) */
-		static const uae_u16 exts[11] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800, 0, 0, 0x0800, 0x0800 };
+		static const uae_u16 ops[12] = { 0x80c1, 0x81c1, 0x80d1, 0x81d1, 0x4c41, 0x4c41, 0x4c41, 0x4181, 0x4181, 0x02d1, 0x02d1, 0x56fc };   /* 7, 8: CHK.W D1,D0 out of bounds; 9, 10: CHK2.W (A1),D0 out of bounds (0..0); 11: TRAPNE with Z clear (exception 7) */
+		static const uae_u16 exts[12] = { 0, 0, 0, 0, 0x0000, 0x0800, 0x0800, 0, 0, 0x0800, 0x0800, 0 };
 		uae_u32 real = ops[k];
 		for (int c = 0; c < 8; c++) {
 			uae_u32 in_regs[16], out_regs[2][16], out_pc[2];
@@ -1093,6 +1144,7 @@ static void x86_selftest_late(void)
 	}
 	put_long(0x14, save_vec);
 	put_long(0x18, save_vec6);
+	put_long(0x1c, save_vec7);
 	popall_do_nothing = save_pdn;
 	x86_extra_log("X86 SELFTEST div0: %d cases, %d failures\n", cases, fails);
 	memcpy(nbuf, buf_save, 16);

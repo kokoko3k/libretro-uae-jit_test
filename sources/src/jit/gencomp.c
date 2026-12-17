@@ -1696,8 +1696,8 @@ gen_opcode (unsigned long int opcode)
 	/* The next two are coded a little unconventional, but they are doing
 	 * weird things... */
      case i_MVPRM:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): MOVEP Dn,(d16,An) */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_a64_extra.sh): MOVEP Dn,(d16,An) */
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
 	start_brace();
@@ -1718,8 +1718,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_MVPMR:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: MOVEP (d16,An),Dn */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86: MOVEP (d16,An),Dn */
 	genamode (curi->smode, "srcreg", curi->size, "src", 0, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "dst", 2, 0);
 	start_brace();
@@ -1940,11 +1940,15 @@ gen_opcode (unsigned long int opcode)
 	isjump;
 	break;
      case i_TRAPV:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: V set leaves the block through the interpreter (exception 7) */
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86: V set leaves the block through the interpreter (exception 7) */
 	start_brace();
 	comprintf("\tint val=scratchie++;\n\tmake_flags_live();\n\tsetcc(val,1);\n");
+#ifdef GEN_X86_EXTRA
+	comprintf("\tx86_trap_exit(opcode,val,m68k_pc_offset_thisinst);\n");
+#else
 	comprintf("\ta64_div_zero_exit(opcode,val,m68k_pc_offset_thisinst,8);\n");
+#endif
 	break;
 #endif
 	isjump;
@@ -3233,8 +3237,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_CAS:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): not atomic, as the rest of the emulation.
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_a64_extra.sh): not atomic, as the rest of the emulation.
 	   The memory is written back (with its old value when the compare fails). */
 	comprintf("\tuae_u16 ext=%s;\n",gen_nextiword());
 	comprintf("\tint ru=(ext>>6)&7;\n\tint rc=ext&7;\n");
@@ -3259,8 +3263,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_CAS2:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): not atomic; the memory is rewritten with its old
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_a64_extra.sh): not atomic; the memory is rewritten with its old
 	   values when the compare fails.  The flags are the ones of the compare that decides. */
 	comprintf("\tuae_u32 extra=%s;\n",gen_nextilong());
 	comprintf("\tint rn1=(extra>>28)&15;\n\tint rn2=(extra>>12)&15;\n"
@@ -3304,8 +3308,8 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_TRAPcc:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): when the condition holds, the block is left
+#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
+	/* AArch64 and x86 (see gen_*_extra.sh): when the condition holds, the block is left
 	   through the interpreter, which takes exception 7 */
 	if (curi->smode==imm1) comprintf("\tm68k_pc_offset+=2;\n");
 	else if (curi->smode==imm2) comprintf("\tm68k_pc_offset+=4;\n");
@@ -3317,7 +3321,11 @@ gen_opcode (unsigned long int opcode)
 	    comprintf("\tmov_l_ri(val,0);\n");
 	else
 	    comprintf("\tmake_flags_live();\n\tsetcc(val,%d);\n",cond_codes_x86[curi->cc]^1);
+#ifdef GEN_X86_EXTRA
+	comprintf("\tx86_trap_exit(opcode,val,m68k_pc_offset_thisinst);\n");
+#else
 	comprintf("\ta64_div_zero_exit(opcode,val,m68k_pc_offset_thisinst,8);\n");
+#endif
 	break;
 #endif
 	isjump;

@@ -231,3 +231,15 @@ Wider than AArch64, which only translates the register-offset forms for data reg
 opcodes x 1000 cases (register offsets in memory kept small); full selftest 3982 opcodes, 1194600 cases,
 0 failures on Linux64, Linux32, Win64, Win32 (wine). Games: identical to no-JIT except known AB3D2/Breathless
 (AB3D2 f4000 happened to be identical this time: the animation-phase difference is transient).
+
+## x86 group 8: MOVEP, CAS, CAS2, TRAPcc, TRAPV (2026-12-17)
+MOVEP (both directions), CAS and CAS2 use the generic midfuncs, as on AArch64 (not atomic, like the rest of
+the emulation). TRAPcc/TRAPV: when the condition holds the block is left through the interpreter, which takes
+exception 7 (x86_trap_exit; the selftest only runs the non-trapping cases, a late test covers the trap).
+Selftest: CAS extension word (half of the cases make the compare succeed), CAS2 with two address registers,
+TRAPcc/TRAPV skipping the trapping flag combinations; note that on the x86 host regflags.cznv has V in bit 0
+and C in bit 8. Full selftest 4415 opcodes, 1317096 cases, 0 failures on Linux64, Linux32, Win64, Win32
+(wine); late test 96 cases. Games identical to no-JIT except known AB3D2/Breathless; Lionheart identical on
+all four platforms.
+With this group the x86 JIT translates everything the AArch64 JIT translates (system instructions MOVE SR,
+MOVEC, MOVES, MMU and cache stay interpreted on both).
