@@ -9,6 +9,8 @@
  *  Test aids (environment variables, read once when the JIT starts):
  *    PUAE_X86_NO_EXTRA=1       do not use these translations at all
  *    PUAE_X86_SKIP=lo-hi       (hex) leave the opcodes lo..hi to the interpreter (any translation)
+ *    PUAE_X86_SKIPKEYS=<file>  leave the instruction families listed in the file (hex keys, one per line, as in
+ *                              the table of compemu_x86_extra.c) to the generic translation or the interpreter
  *    PUAE_X86_MISSING=<file>   write the opcodes that are not translated to <file>
  *    PUAE_X86_LOG=<file>       selftest messages go to this file (stderr may be lost)
  *    PUAE_X86_SELFTEST=1       compare every translated opcode with the interpreter
@@ -398,8 +400,9 @@ uae_u32 REGPARAM x86_bf_calc(uae_u32 info, uae_u32 addr)
 	return (n << 15) | ((z ^ 1) << 8);
 }
 
-/* out = x86_bf_calc(in1, in2); the data registers go to memory first and are dropped after the call */
-void x86_bf_call(W4 out, R4 in1, R4 in2)
+/* out = fn(in1, in2) for a function that reads and writes regs.regs: the data registers go to memory first and are
+   dropped after the call */
+static void x86_regcall(W4 out, R4 in1, R4 in2, void *fn)
 {
 	clobber_flags();
 	remove_all_offsets();
@@ -417,7 +420,7 @@ void x86_bf_call(W4 out, R4 in1, R4 in2)
 	unlock(in1);
 	unlock(in2);
 	prepare_for_call_2();
-	raw_call(VALUE_TO_PTR(x86_bf_calc));
+	raw_call(VALUE_TO_PTR(fn));
 #if USE_NORMAL_CALLING_CONVENTION
 	raw_inc_sp(8);
 #endif
@@ -433,6 +436,58 @@ void x86_bf_call(W4 out, R4 in1, R4 in2)
 	live.state[out].validsize = 4;
 	live.state[out].dirtysize = 4;
 	set_status(out, DIRTY);
+}
+
+void x86_bf_call(W4 out, R4 in1, R4 in2)
+{
+	x86_regcall(out, in1, in2, (void *)x86_bf_calc);
+}
+
+/*
+ * DIVU.L / DIVS.L with a 64 bit dividend Dr:Dq (the interpreter's m68k_divl).  info = signed | Dq << 1 | Dr << 4 |
+ * old Z << 8; src = the divisor (not 0: that is exception 5 through the interpreter).  Writes the remainder and the
+ * quotient to the registers, unless the quotient overflows: then V and N are set and Z stays.
+ * Result: bit 15 N, bit 9 V, bit 8 "Z is clear".
+ */
+uae_u32 REGPARAM x86_div64_calc(uae_u32 info, uae_u32 src)
+{
+	int sg = info & 1, dq = (info >> 1) & 7, dr = (info >> 4) & 7, zo = (info >> 8) & 1;
+	uae_u32 overflow = (1 << 15) | (1 << 9) | ((zo ^ 1) << 8);
+	uae_u32 q;
+
+	if (sg) {
+		uae_s64 a = (uae_s64)(uae_s32)regs.regs[dq];
+		uae_s64 quot, rem;
+		a &= 0xffffffffu;
+		a |= (uae_s64)regs.regs[dr] << 32;
+		if (a == (uae_s64)0x8000000000000000ULL && src == 0xffffffffu)
+			return overflow;
+		rem = a % (uae_s64)(uae_s32)src;
+		quot = a / (uae_s64)(uae_s32)src;
+		if ((quot & 0xffffffff80000000LL) != 0 && (quot & 0xffffffff80000000LL) != (uae_s64)0xffffffff80000000LL)
+			return overflow;
+		if (((uae_s32)rem < 0) != ((uae_s64)a < 0))
+			rem = -rem;
+		regs.regs[dr] = (uae_u32)rem;
+		regs.regs[dq] = q = (uae_u32)quot;
+	} else {
+		uae_u64 a = (uae_u64)regs.regs[dq];
+		uae_u64 quot, rem;
+		a &= 0xffffffffu;
+		a |= (uae_u64)regs.regs[dr] << 32;
+		rem = a % (uae_u64)src;
+		quot = a / (uae_u64)src;
+		if (quot > 0xffffffffu)
+			return overflow;
+		regs.regs[dr] = (uae_u32)rem;
+		regs.regs[dq] = q = (uae_u32)quot;
+	}
+	return (((uae_s32)q < 0) << 15) | ((q != 0) << 8);
+}
+
+void x86_div64_call(W4 out, R4 in1, R4 in2)
+{
+	x86_regcall(out, in1, in2, (void *)x86_div64_calc);
 }
 
 /* TRAPcc: val is 0 when the condition holds: leave the block through the interpreter (exception 7) */
@@ -709,6 +764,27 @@ static bool x86_extra_wanted(uae_u32 opcode)
 
 static bool x86_is_extra[65536];   /* opcodes translated by compemu_x86_extra.c */
 
+/* PUAE_X86_SKIPKEYS: families (keys of the table) not taken from compemu_x86_extra.c: lets a test run the core
+   without a group of translations, to measure what the group brings */
+static bool x86_key_skipped(uae_u32 key)
+{
+	static int init;
+	static bool skip[65536];
+	if (!init) {
+		init = 1;
+		const char *fn = getenv("PUAE_X86_SKIPKEYS");
+		FILE *fp = fn ? fopen(fn, "r") : NULL;
+		unsigned k;
+		if (fp) {
+			while (fscanf(fp, "%x", &k) == 1)
+				if (k < 65536)
+					skip[k] = true;
+			fclose(fp);
+		}
+	}
+	return skip[key & 0xffff];
+}
+
 static void x86_extra_install(const struct comptbl *x86_extra_tbl)
 {
 	static struct { compop_func *f; int specific; } byh[65536];
@@ -726,7 +802,7 @@ static void x86_extra_install(const struct comptbl *x86_extra_tbl)
 		int h = table68k[opcode].handler;
 		if (h == -1)
 			h = opcode;   /* the first opcode of a family stands for itself */
-		if (!byh[h].f || !x86_extra_wanted(opcode))
+		if (!byh[h].f || !x86_extra_wanted(opcode) || x86_key_skipped(h))
 			continue;
 		compfunctbl[opcode] = nfcompfunctbl[opcode] = byh[h].f;
 		x86_is_extra[opcode] = true;
@@ -966,9 +1042,8 @@ static void x86_selftest(void)
 					}
 				}
 				if (tid->mnemo == i_DIVL) {
-					ex &= ~0x400u; buf[2] = ex >> 8;   /* the 64 bit dividend form stays in the interpreter */
 					/* no zero divisor (exception) and no 0x80000000 / -1 (both leave the block through the
-					   interpreter, tested with the games); the 64 bit dividend form is not translated */
+					   interpreter, tested with the games) */
 					int dq = (ex >> 12) & 7;
 					if (in_regs[dq] == 0x80000000) in_regs[dq] = 0x80000001;
 					if (dm == Dreg) { if (!in_regs[real & 7]) in_regs[real & 7] = 1 + (x86_rnd() & 0x7ff); if (in_regs[dq] == 0x80000000) in_regs[dq] = 0x80000001; }

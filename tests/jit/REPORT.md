@@ -243,3 +243,17 @@ and C in bit 8. Full selftest 4415 opcodes, 1317096 cases, 0 failures on Linux64
 all four platforms.
 With this group the x86 JIT translates everything the AArch64 JIT translates (system instructions MOVE SR,
 MOVEC, MOVES, MMU and cache stay interpreted on both).
+
+## x86 group 9: exact V in ASL, shift/rotate count 0, 64 bit DIVL (2026-12-17)
+ASL: the V flag is now computed exactly (before the shift, from the bits that are shifted out of the sign
+position), immediate and register counts; before, ASL needing V was left to the interpreter. Same-register
+counts (e.g. ASL.L D0,D0) are translated (count copied first). Register shifts/rotates with count 0:
+C is cleared (ROL/ROR/ASR/LSR/LSL/ASL keep their behaviour) and X is kept; this was a latent bug of the generic
+JIT code on x86 that the selftest never saw because those opcodes were not in the x86 "extra" set.
+DIVU.L / DIVS.L with a 64 bit dividend Dr:Dq: C function x86_div64_calc (copy of the interpreter's
+m68k_divl, same overflow rules; on overflow V,N set, Z unchanged, registers untouched); zero divisor leaves
+the block through the interpreter (exception 5). New aid PUAE_X86_SKIPKEYS=<file>: handler keys (hex, one per
+line) whose extra translation is not installed, to compare blocks of translations (like PUAE_A64_SKIP).
+Full selftest 5759 opcodes, 1720296 cases, 0 failures on Linux64, Linux32, Win64, Win32 (wine); late test 96 cases.
+Games identical to no-JIT except known AB3D2/Breathless.
+Nothing inside __LIBRETRO__ guards touched; AArch64 generated code unchanged.
