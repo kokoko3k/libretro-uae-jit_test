@@ -3421,6 +3421,31 @@ gen_opcode (unsigned long int opcode)
      case i_BFFFO:
      case i_BFSET:
      case i_BFINS:
+#ifdef GEN_X86_EXTRA
+	/* x86 only (see gen_x86_extra.sh): a C function does the work (x86_bf_calc, as the interpreter); the block
+	   passes it the instruction and the address and rebuilds N and Z.  All forms, data register or memory. */
+	{
+	    int kind = curi->mnemo == i_BFTST ? 0 : curi->mnemo == i_BFEXTU ? 1 : curi->mnemo == i_BFEXTS ? 2 :
+		       curi->mnemo == i_BFFFO ? 3 : curi->mnemo == i_BFCHG ? 4 : curi->mnemo == i_BFCLR ? 5 :
+		       curi->mnemo == i_BFSET ? 6 : 7;
+	    comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
+	    if (curi->dmode==Dreg)
+		genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
+	    else
+		genamode (curi->dmode, "dstreg", sz_long, "dst", 0, 0);
+	    start_brace();
+	    comprintf("\tint in1=scratchie++;\n\tint in2=scratchie++;\n\tint out=scratchie++;\n"
+		      "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n");
+	    if (curi->dmode==Dreg)
+		comprintf("\tmov_l_ri(in1,%d|((uae_u32)extra<<3)|((uae_u32)dstreg<<19));\n\tmov_l_ri(in2,0);\n", kind);
+	    else
+		comprintf("\tmov_l_ri(in1,%d|((uae_u32)extra<<3)|(1<<22));\n\tmov_l_rr(in2,dsta);\n", kind);
+	    comprintf("\tx86_bf_call(out,in1,in2);\n\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n"
+		      "\tforget_about(in1);\n\tforget_about(in2);\n\tforget_about(out);\n"
+		      "\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n");
+	    break;
+	}
+#endif
 #ifdef GEN_A64_EXTRA
 	/* AArch64 only (see gen_a64_extra.sh): a data register, or memory with an immediate offset and
 	   width; the register offset/width forms in memory run in the interpreter */

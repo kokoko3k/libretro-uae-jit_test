@@ -221,3 +221,13 @@ the first version, which used test for N/Z, was wrong whenever N and Z were set 
 CHK2 bit, out of bounds leaves the block through the interpreter (exception 6): tested in the late test
 (2 new cases, 88 total). Full selftest 3702 opcodes, 1110600 cases, 0 failures on Linux64, Linux32, Win64,
 Win32 (wine). Games identical to no-JIT except known AB3D2/Breathless; Lionheart identical on all four.
+
+## x86 group 7: bit fields (2026-12-17)
+BFTST BFEXTU BFEXTS BFFFO BFCHG BFCLR BFSET BFINS, all forms (data register or memory, immediate or register
+offset/width): a C function (x86_bf_calc) does what the interpreter does (same get_bitfield/put_bitfield),
+called from the block with the instruction word and the address; the wrapper writes the data registers to
+memory before the call and drops them after it; N and Z are rebuilt from the returned value (C = V = 0).
+Wider than AArch64, which only translates the register-offset forms for data registers. Selftest 616 bit field
+opcodes x 1000 cases (register offsets in memory kept small); full selftest 3982 opcodes, 1194600 cases,
+0 failures on Linux64, Linux32, Win64, Win32 (wine). Games: identical to no-JIT except known AB3D2/Breathless
+(AB3D2 f4000 happened to be identical this time: the animation-phase difference is transient).

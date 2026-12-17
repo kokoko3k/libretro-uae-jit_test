@@ -329,6 +329,112 @@ void x86_chk_exit(uae_u32 opcode, int dst, int src, W4 t, W4 u, uae_u32 pc_off, 
 	x86x_patch32(ok);
 }
 
+/*
+ * Bit fields (BFTST BFEXTU BFCHG BFEXTS BFCLR BFFFO BFSET BFINS), data register or memory, immediate or
+ * register offset and width: a C function that does what the interpreter does (gencpu.c), called from the
+ * block.  info = kind | extra << 3 | dstreg << 19 | (memory ? 1 << 22 : 0); addr = the effective address.
+ * kind: 0 TST, 1 EXTU, 2 EXTS, 3 FFO, 4 CHG, 5 CLR, 6 SET, 7 INS.  The registers are read from and written to
+ * regs.regs: the wrapper puts them in memory before the call and forgets them after it.
+ * Result: bit 15 = N, bit 8 = "Z is clear" (C = V = 0).
+ */
+uae_u32 REGPARAM x86_bf_calc(uae_u32 info, uae_u32 addr)
+{
+	uae_u32 kind = info & 7, extra = (info >> 3) & 0xffff, dstreg = (info >> 19) & 7;
+	int memory = (info >> 22) & 1;
+	uae_u32 bdata[2];
+	uae_s32 offset = extra & 0x800 ? (uae_s32)regs.regs[(extra >> 6) & 7] : (extra >> 6) & 0x1f;
+	int width = (((extra & 0x20 ? (int)regs.regs[extra & 7] : (int)extra) - 1) & 0x1f) + 1;
+	uae_u32 tmp, dsta = addr;
+	int n, z;
+
+	if (!memory) {
+		tmp = regs.regs[dstreg];
+		offset &= 0x1f;
+		tmp = (tmp << offset) | (tmp >> (32 - offset));
+		bdata[0] = tmp & ((1 << (32 - width)) - 1);
+	} else {
+		dsta += offset >> 3;
+		tmp = get_bitfield(dsta, bdata, offset, width);
+	}
+	n = ((uae_s32)tmp) < 0;
+	if (kind == 2)
+		tmp = (uae_s32)tmp >> (32 - width);
+	else
+		tmp >>= (32 - width);
+	z = tmp == 0;
+	switch (kind) {
+	case 1: case 2:
+		regs.regs[(extra >> 12) & 7] = tmp;
+		break;
+	case 4:
+		tmp = tmp ^ (0xffffffffu >> (32 - width));
+		break;
+	case 5:
+		tmp = 0;
+		break;
+	case 3: {
+		uae_u32 mask = 1 << (width - 1);
+		while (mask) { if (tmp & mask) break; mask >>= 1; offset++; }
+		regs.regs[(extra >> 12) & 7] = offset;
+		break; }
+	case 6:
+		tmp = 0xffffffffu >> (32 - width);
+		break;
+	case 7:
+		tmp = regs.regs[(extra >> 12) & 7];
+		tmp = tmp & (0xffffffffu >> (32 - width));
+		n = (tmp & (1 << (width - 1))) ? 1 : 0;
+		z = tmp == 0;
+		break;
+	}
+	if (kind >= 4 && kind != 3) {
+		if (!memory) {
+			tmp = bdata[0] | (tmp << (32 - width));
+			regs.regs[dstreg] = (tmp >> offset) | (tmp << (32 - offset));
+		} else {
+			put_bitfield(dsta, bdata, tmp, offset, width);
+		}
+	}
+	return (n << 15) | ((z ^ 1) << 8);
+}
+
+/* out = x86_bf_calc(in1, in2); the data registers go to memory first and are dropped after the call */
+void x86_bf_call(W4 out, R4 in1, R4 in2)
+{
+	clobber_flags();
+	remove_all_offsets();
+	for (int i = 0; i < 8; i++)
+		tomem_c(i);
+	if (out != in1 && out != in2)
+		COMPCALL(forget_about)(out);
+	in1 = readreg_specific(in1, 4, REG_PAR1);
+	in2 = readreg_specific(in2, 4, REG_PAR2);
+	prepare_for_call_1();
+#if USE_NORMAL_CALLING_CONVENTION
+	raw_push_l_r(in2);
+	raw_push_l_r(in1);
+#endif
+	unlock(in1);
+	unlock(in2);
+	prepare_for_call_2();
+	raw_call(VALUE_TO_PTR(x86_bf_calc));
+#if USE_NORMAL_CALLING_CONVENTION
+	raw_inc_sp(8);
+#endif
+	for (int i = 0; i < 8; i++)
+		if (isinreg(i))
+			evict(i);          /* clean (written above): the helper may have changed regs.regs */
+	live.nat[REG_RESULT].holds[0] = out;
+	live.nat[REG_RESULT].nholds = 1;
+	live.nat[REG_RESULT].touched = touchcnt++;
+	live.state[out].realreg = REG_RESULT;
+	live.state[out].realind = 0;
+	live.state[out].val = 0;
+	live.state[out].validsize = 4;
+	live.state[out].dirtysize = 4;
+	set_status(out, DIRTY);
+}
+
 /* CHK2 with the CHK2 bit: the host carry is the 68k C flag; out of bounds leaves the block through the interpreter */
 void x86_chk2_exit(uae_u32 opcode, uae_u32 pc_off)
 {
@@ -767,7 +873,7 @@ static void x86_selftest(void)
 				buf[3] = 4;                                   /* not its own displacement word (zero) */
 			if (tid->mnemo == i_DIVU || tid->mnemo == i_DIVS)
 				buf[4] |= 1;
-			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL || tid->mnemo == i_CHK2) {
+			if (tid->mnemo == i_MULL || tid->mnemo == i_DIVL || tid->mnemo == i_CHK2 || (tid->mnemo == i_BFTST || tid->mnemo == i_BFEXTU || tid->mnemo == i_BFEXTS || tid->mnemo == i_BFCHG || tid->mnemo == i_BFCLR || tid->mnemo == i_BFFFO || tid->mnemo == i_BFSET || tid->mnemo == i_BFINS)) {
 				/* the extension word comes first, the operand (dmode) after it */
 				uae_u32 r2 = x86_rnd_value();
 				int dm = tid->dmode;
@@ -792,6 +898,13 @@ static void x86_selftest(void)
 				}
 				uae_u32 ex = (rimm >> 16) & 0x7c07;   /* Dl, signed, 64 bit, Dh: the reserved bits are zero */
 				buf[2] = ex >> 8; buf[3] = ex;
+				if ((tid->mnemo == i_BFTST || tid->mnemo == i_BFEXTU || tid->mnemo == i_BFEXTS || tid->mnemo == i_BFCHG || tid->mnemo == i_BFCLR || tid->mnemo == i_BFFFO || tid->mnemo == i_BFSET || tid->mnemo == i_BFINS)) {
+					/* extension word: Dn (bits 14-12), Do, offset, Dw, width.  In memory the offset register must be small
+					   (the field stays inside the test memory) */
+					ex = (rimm >> 16) & 0x7fff; buf[2] = ex >> 8; buf[3] = ex;
+					if ((ex & 0x800) && dm != Dreg)
+						in_regs[(ex >> 6) & 7] = (uae_u32)((int)(x86_rnd() % 129) - 64);
+				}
 				if (tid->mnemo == i_CHK2) {
 					/* Rn (A/D bit and number); the CHK2 bit (exception 6 when out of bounds) is left clear: that exit is
 					   tested in the late test.  Half of the cases use tiny bounds and values so that Z is seen too. */
