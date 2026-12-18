@@ -23,19 +23,27 @@ jobs:
             lib: puae2021_libretro.so
           - name: linux-x86
             pkgs: "gcc-multilib g++-multilib"
-            make: 'platform=unix CC="gcc -m32" CXX="g++ -m32"'
+            make: "platform=unix"
+            cc: "gcc -m32"
+            cxx: "g++ -m32"
             lib: puae2021_libretro.so
           - name: linux-aarch64
             pkgs: "gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
-            make: "platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++"
+            make: "platform=unix"
+            cc: "aarch64-linux-gnu-gcc"
+            cxx: "aarch64-linux-gnu-g++"
             lib: puae2021_libretro.so
           - name: windows-x64
             pkgs: "gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64"
-            make: "platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++"
+            make: "platform=win"
+            cc: "x86_64-w64-mingw32-gcc"
+            cxx: "x86_64-w64-mingw32-g++"
             lib: puae2021_libretro.dll
           - name: windows-x86
             pkgs: "gcc-mingw-w64-i686 g++-mingw-w64-i686"
-            make: "platform=win CC=i686-w64-mingw32-gcc CXX=i686-w64-mingw32-g++"
+            make: "platform=win"
+            cc: "i686-w64-mingw32-gcc"
+            cxx: "i686-w64-mingw32-g++"
             lib: puae2021_libretro.dll
     name: ${{ matrix.name }}
     steps:
@@ -48,7 +56,13 @@ jobs:
           sudo apt-get install -y ${{ matrix.pkgs }}
 
       - name: Build
-        run: eval make -j"$(nproc)" HAVE_JIT=1 ${{ matrix.make }}
+        env:
+          CCX: ${{ matrix.cc }}
+          CXXX: ${{ matrix.cxx }}
+        run: |
+          args=()
+          [ -n "$CCX" ] && args+=("CC=$CCX" "CXX=$CXXX")
+          make -j"$(nproc)" HAVE_JIT=1 ${{ matrix.make }} "${args[@]}"
 
       - name: Check the library
         run: |
