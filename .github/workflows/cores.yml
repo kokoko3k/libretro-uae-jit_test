@@ -1,0 +1,68 @@
+name: Desktop cores (JIT)
+
+# Builds the core with the JIT (HAVE_JIT=1; the JIT is switched on and off at run time with the
+# puae_jit core option) for Linux x86_64, Linux x86 32 bit, Linux AArch64, Windows x64 and
+# Windows x86, and publishes each library as an artifact.
+# Manual run: Actions -> "Desktop cores (JIT)" -> Run workflow.
+
+on:
+  push:
+    branches: [ puae2021-jit ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            pkgs: ""
+            make: "platform=unix"
+            lib: puae2021_libretro.so
+          - name: linux-x86
+            pkgs: "gcc-multilib g++-multilib"
+            make: 'platform=unix CC="gcc -m32" CXX="g++ -m32"'
+            lib: puae2021_libretro.so
+          - name: linux-aarch64
+            pkgs: "gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
+            make: "platform=unix CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++"
+            lib: puae2021_libretro.so
+          - name: windows-x64
+            pkgs: "gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64"
+            make: "platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++"
+            lib: puae2021_libretro.dll
+          - name: windows-x86
+            pkgs: "gcc-mingw-w64-i686 g++-mingw-w64-i686"
+            make: "platform=win CC=i686-w64-mingw32-gcc CXX=i686-w64-mingw32-g++"
+            lib: puae2021_libretro.dll
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain
+        if: matrix.pkgs != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.pkgs }}
+
+      - name: Build
+        run: eval make -j"$(nproc)" HAVE_JIT=1 ${{ matrix.make }}
+
+      - name: Check the library
+        run: |
+          ls -l "${{ matrix.lib }}"
+          file "${{ matrix.lib }}"
+
+      - name: Collect
+        run: |
+          mkdir -p dist
+          ext="${{ matrix.lib }}"; ext="${ext##*.}"
+          cp "${{ matrix.lib }}" "dist/puae2021_libretro_${{ matrix.name }}_jit.$ext"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puae2021-${{ matrix.name }}-jit
+          path: dist/*
+          if-no-files-found: error
