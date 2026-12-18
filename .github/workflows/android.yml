@@ -2,11 +2,10 @@ name: Android build
 
 # Builds the core for Android with the NDK that is preinstalled on the GitHub
 # runners and publishes the shared library as an artifact.
+# The push build (arm64, JIT on) is part of cores.yml, which also publishes the prerelease.
 # Manual run: Actions -> "Android build" -> Run workflow (ABI and JIT can be chosen).
 
 on:
-  push:
-    branches: [ puae2021-jit ]
   pull_request:
   workflow_dispatch:
     inputs:
