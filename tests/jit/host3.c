@@ -51,8 +51,10 @@ static double now(void){
 }
 #ifdef _WIN32
 #define SYM(h,n) GetProcAddress((HMODULE)(h),n)
+#define CLOSELIB(h) FreeLibrary((HMODULE)(h))
 #else
 #define SYM(h,n) dlsym(h,n)
+#define CLOSELIB(h) dlclose(h)
 #endif
 int main(int argc,char**argv){
  void*h; FILE*f; char line[512]; int n; int hold=6, every=1000, fire=0, firestart=99999999; double t0,t1; int key=0, keystart=99999999, keyhold=10, keycode=32, keyon=0;
@@ -83,14 +85,12 @@ again:
   retro_run(); if(frame%every==0)shot();}
  t1=now();
  printf("OK %d frames in %.2f s = %.1f fps\n",n,t1-t0,n/(t1-t0)); fflush(stdout);
-#ifndef _WIN32
- /* env RELOAD=1 (keep the library) or 2 (dlclose + dlopen again), RELOAD_GAME=<path>: what RetroArch does when a second game is loaded */
+/* env RELOAD=1 (keep the library) or 2 (dlclose + dlopen again), RELOAD_GAME=<path>: what RetroArch does when a second game is loaded */
  if(getenv("RELOAD") && getenv("RELOAD_GAME") && argv[3]!=getenv("RELOAD_GAME")){
   S(void,retro_unload_game,(void)); S(void,retro_deinit,(void));
   retro_unload_game(); retro_deinit();
-  if(atoi(getenv("RELOAD"))==2) dlclose(h);
+  if(atoi(getenv("RELOAD"))==2) CLOSELIB(h);
   argv[3]=getenv("RELOAD_GAME"); goto again;
  }
-#endif
  _Exit(0);
 }

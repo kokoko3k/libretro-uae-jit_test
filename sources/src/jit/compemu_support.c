@@ -6262,7 +6262,10 @@ void build_comp(void)
 	}
 	write_log (_T("JIT: Supposedly %d compileable opcodes!\n"),count);
 
-	/* Initialise state */
+	/* Initialise state. letit survives a game when the core library stays loaded (RetroArch
+	   loading another game without unloading the core): without this the compile pointer
+	   of the new cache is never reset and points into the freed cache of the previous game */
+	letit = 0;
 	alloc_cache();
 	create_popalls();
 	reset_lists();
