@@ -1,5 +1,6 @@
 /* minimal libretro frontend (Linux/Windows): host3 core opts content frames outdir
-   env FIRE=<seconds> FIRESTART=<frame>: press fire (joypad B, ports 0 and 1) for 6 frames every FIRE seconds (50 fps) */
+   env FIRE=<seconds> FIRESTART=<frame>: press fire (joypad B, ports 0 and 1) for 6 frames every FIRE seconds (50 fps)
+   env KEY=<seconds> KEYSTART=<frame> KEYHOLD=<frames> KEYCODE=<retro key, default 32 = space>: same with a keyboard key */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,8 +16,10 @@
 static char keys[256][128], vals[256][256]; static int nk, frame, fmt, firing;
 static const char *outdir; static const void *last; static unsigned W,H; static size_t P;
 static void logcb(enum retro_log_level l, const char *f, ...){va_list a;va_start(a,f);if(getenv("HLOG"))vfprintf(stderr,f,a);va_end(a);}
+static retro_keyboard_event_t keycb;
 static bool env(unsigned cmd, void *d){
  switch(cmd){
+ case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK: keycb=((struct retro_keyboard_callback*)d)->callback; return true;
  case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: case RETRO_ENVIRONMENT_GET_CONTENT_DIRECTORY:
    *(const char**)d=outdir; return true;
  case RETRO_ENVIRONMENT_GET_VARIABLE:{struct retro_variable*v=d;int i;for(i=0;i<nk;i++)if(!strcmp(keys[i],v->key)){v->value=vals[i];return true;}v->value=NULL;return false;}
@@ -52,11 +55,13 @@ static double now(void){
 #define SYM(h,n) dlsym(h,n)
 #endif
 int main(int argc,char**argv){
- void*h; FILE*f; char line[512]; int n; int hold=6, every=1000, fire=0, firestart=99999999; double t0,t1;
+ void*h; FILE*f; char line[512]; int n; int hold=6, every=1000, fire=0, firestart=99999999; double t0,t1; int key=0, keystart=99999999, keyhold=10, keycode=32, keyon=0;
  if(argc<6){fprintf(stderr,"usage: core opts content frames outdir\n");return 1;}
  outdir=argv[5]; n=atoi(argv[4]);
  if(getenv("SHOTEVERY"))every=atoi(getenv("SHOTEVERY")); if(getenv("FIREHOLD"))hold=atoi(getenv("FIREHOLD")); if(getenv("FIRE"))fire=atoi(getenv("FIRE"))*50; if(getenv("FIRESTART"))firestart=atoi(getenv("FIRESTART"));
+ if(getenv("KEY"))key=atoi(getenv("KEY"))*50; if(getenv("KEYSTART"))keystart=atoi(getenv("KEYSTART")); if(getenv("KEYHOLD"))keyhold=atoi(getenv("KEYHOLD")); if(getenv("KEYCODE"))keycode=atoi(getenv("KEYCODE"));
  f=fopen(argv[2],"r"); while(f&&fgets(line,sizeof line,f)){if(sscanf(line,"%127s = \"%255[^\"]\"",keys[nk],vals[nk])==2)nk++;} if(f)fclose(f);
+again:
 #ifdef _WIN32
  h=LoadLibraryA(argv[1]); if(!h){fprintf(stderr,"LoadLibrary failed %lu\n",GetLastError());return 1;}
 #else
@@ -74,7 +79,18 @@ int main(int argc,char**argv){
  retro_set_controller_port_device(0,1); retro_set_controller_port_device(1,1);
  for(frame=1;frame<=n;frame++){
   firing = fire && frame>=firestart && ((frame-firestart)%fire)<hold;
+  if(key && keycb){int on=frame>=keystart && ((frame-keystart)%key)<keyhold; if(on!=keyon){keyon=on; keycb(on,keycode,keycode,0);}}
   retro_run(); if(frame%every==0)shot();}
  t1=now();
- printf("OK %d frames in %.2f s = %.1f fps\n",n,t1-t0,n/(t1-t0)); fflush(stdout); _Exit(0);
+ printf("OK %d frames in %.2f s = %.1f fps\n",n,t1-t0,n/(t1-t0)); fflush(stdout);
+#ifndef _WIN32
+ /* env RELOAD=1 (keep the library) or 2 (dlclose + dlopen again), RELOAD_GAME=<path>: what RetroArch does when a second game is loaded */
+ if(getenv("RELOAD") && getenv("RELOAD_GAME") && argv[3]!=getenv("RELOAD_GAME")){
+  S(void,retro_unload_game,(void)); S(void,retro_deinit,(void));
+  retro_unload_game(); retro_deinit();
+  if(atoi(getenv("RELOAD"))==2) dlclose(h);
+  argv[3]=getenv("RELOAD_GAME"); goto again;
+ }
+#endif
+ _Exit(0);
 }

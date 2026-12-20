@@ -182,6 +182,17 @@ static void *jit_alloc_in_4gb(size_t size)
 }
 #endif
 
+#if defined(JIT) && defined(__x86_64__)
+static void *jit_low_area;
+static size_t jit_low_size;
+static void __attribute__((destructor)) jit_low_area_release(void)
+{
+	if (jit_low_area)
+		munmap(jit_low_area, jit_low_size);
+	jit_low_area = NULL;
+}
+#endif
+
 static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, DWORD flProtect) {
 #if MEMORY_DEBUG > 0
 	write_log ("VirtualAlloc Addr: 0x%08X, Size: %zu bytes (%d MB), Type: %x, Protect: %d\n", lpAddress, dwSize, dwSize/0x100000, flAllocationType, flProtect);
@@ -190,14 +201,22 @@ static void *VirtualAlloc(LPVOID lpAddress, int dwSize, DWORD flAllocationType, 
 
 	if ((flAllocationType == MEM_COMMIT && lpAddress == NULL) || flAllocationType & MEM_RESERVE) {
 #if defined(JIT) && defined(__x86_64__)
-		/* JIT code reaches this area with a 32 bit displacement: it must start below 2GB */
+		/* JIT code reaches this area with a 32 bit displacement: it must start below 2GB.
+		 * VirtualFree does nothing here, so a second game loaded in the same process
+		 * (RetroArch "load content" after a game) finds the first area still mapped:
+		 * it is kept and reused, and released when the core library is unloaded. */
 		if (dwSize >= 16 * 1024 * 1024) {
 			uintptr_t hint;
+			if (jit_low_area && dwSize <= jit_low_size)
+				return jit_low_area;
 			for (hint = 0x01000000; hint < 0x40000000; hint += 0x01000000) {
 				void *low = mmap((void*)hint, dwSize, PROT_READ | PROT_WRITE,
 					MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-				if (low == (void*)hint)
+				if (low == (void*)hint) {
+					jit_low_area = low;
+					jit_low_size = dwSize;
 					return low;
+				}
 				if (low != MAP_FAILED)
 					munmap(low, dwSize);
 			}
