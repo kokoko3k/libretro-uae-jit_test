@@ -150,7 +150,7 @@ static bool bogomem_aliasing;
 /* The address space setting used during the last reset.  */
 static bool last_address_space_24;
 
-#if defined(JIT) && defined(__x86_64__)
+#if defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)
 addrbank **mem_banks;
 #else
 addrbank *mem_banks[MEMORY_BANKS];
@@ -162,7 +162,7 @@ addrbank *mem_banks[MEMORY_BANKS];
    same value as mem_banks, for those banks that have baseaddr==0. In that
    case, bit 0 is set (the memory access routines will take care of it).  */
 
-#if defined(JIT) && defined(__x86_64__)
+#if defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)
 uae_u8 **baseaddr;
 
 #ifdef _WIN32

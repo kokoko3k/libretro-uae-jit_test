@@ -54,7 +54,11 @@ STATIC_INLINE void build_comp (void) {}
 STATIC_INLINE bool check_prefs_changed_comp (void) { return false; }
 #endif
 /* For faster JIT cycles handling */
+#ifdef __LIBRETRO_JIT_ENABLE__
 signed PISSOFF_T pissoff = 0;
+#else
+signed long pissoff = 0;
+#endif
 
 /* Opcode of faulting instruction */
 static uae_u16 last_op_for_exception_3;
@@ -4324,9 +4328,15 @@ void execute_normal (void)
 		}
 
 		special_mem = DISTRUST_CONSISTENT_MEM;
-		pc_hist[blocklen].location = (uae_u16*)r->pc_p; jit_snap_begin(&pc_hist[blocklen]);
+		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
+#ifdef __LIBRETRO_JIT_ENABLE__
+		jit_snap_begin(&pc_hist[blocklen]);
+#endif
 
-		cpu_cycles = (*cpufunctbl[opcode])(opcode); jit_snap_end(&pc_hist[blocklen], r->pc_p);
+		cpu_cycles = (*cpufunctbl[opcode])(opcode);
+#ifdef __LIBRETRO_JIT_ENABLE__
+		jit_snap_end(&pc_hist[blocklen], r->pc_p);
+#endif
 		cpu_cycles = adjust_cycles (cpu_cycles);
 		do_cycles (cpu_cycles);
 		total_cycles += cpu_cycles;
@@ -4352,7 +4362,11 @@ static void m68k_run_jit (void)
 			set_special (SPCFLAG_INT);
 		}
 		if (regs.spcflags) {
+#ifdef __LIBRETRO_JIT_ENABLE__
 			if (do_specialties (1 << 24)) { /* big budget: a cpu-blocking blitter runs to its end in this call */
+#else
+			if (do_specialties (0)) {
+#endif
 				return;
 			}
 		}
@@ -5111,7 +5125,7 @@ void m68k_go (int may_quit)
 #endif
 		run_func ();
 		unset_special (SPCFLAG_BRK | SPCFLAG_MODE_CHANGE);
-#ifdef WANT_JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 		/* retro_flush_screen() raises flag 1 to leave the cpu loop at the end
 		 * of a frame; if it stays set, the JIT ends every block after a
 		 * single instruction. */

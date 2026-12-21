@@ -251,7 +251,7 @@ static uae_u32 jit_debug_to_uae_u32(uaecptr ptr, const char* macro, const char* 
 #  define CALL_CODE_DIRECT(ptr) ((compop_func*)ptr)(0);
 #endif // __GNUC__
 
-#if defined(WANT_JIT) && defined(__GNUC__)
+#if defined(__LIBRETRO_JIT_ENABLE__) && defined(__GNUC__)
 /* The generated code changes registers, flags and memory: tell the compiler */
 #  undef CALL_CODE_DIRECT
 #  if defined(__aarch64__)

@@ -39,7 +39,7 @@ void events_schedule (void)
 	nextevent = currcycle + mintime;
 }
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 signed long jit_credit;
 #endif
 
@@ -48,7 +48,7 @@ void do_cycles_slow (unsigned long cycles_to_add)
 	if ((pissoff -= cycles_to_add) >= 0)
 		return;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 	/* pissoff is what is left of the slice that was granted at the last
 	 * reload (jit_credit): count what was really used */
 	cycles_to_add = jit_credit - pissoff;
@@ -70,7 +70,7 @@ void do_cycles_slow (unsigned long cycles_to_add)
 				v = 0;
 			}
 			if (v < 0 && v2 < 0) {
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 				jit_credit = 0;
 #endif
 				pissoff = pissoff_value;
@@ -80,7 +80,7 @@ void do_cycles_slow (unsigned long cycles_to_add)
 					int rpt = read_processor_time ();
 			int v = rpt - is_syncline_end;
 			if (v < 0) {
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 				jit_credit = 0;
 #endif
 				pissoff = pissoff_value;
@@ -103,7 +103,7 @@ void do_cycles_slow (unsigned long cycles_to_add)
 	}
 	currcycle += cycles_to_add;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 	if (currprefs.cachesize) {
 		/* Let the JIT run until the next event is due. */
 		signed long credit = (signed long)(nextevent - currcycle);

@@ -4,6 +4,11 @@
  * Make the compiler use that convention for all REGPARAM functions. */
 #ifndef JIT_CONF_LIBRETRO_H
 #define JIT_CONF_LIBRETRO_H
+/* Every change made for the JIT in the original (non-libretro) UAE code is guarded by this macro,
+ * which exists only in JIT builds (this header is pulled in with -include by HAVE_JIT=1 builds). */
+#ifndef __LIBRETRO_JIT_ENABLE__
+#define __LIBRETRO_JIT_ENABLE__ 1
+#endif
 #if defined(__i386__) && !defined(REGPARAM)
 #define REGPARAM __attribute__((regparm(3)))
 #endif
