@@ -90,9 +90,11 @@ int uaetcslen(const TCHAR* s)
 	return (int)_tcslen(s);
 }
 
-uae_u8 *natmem_reserved;
-#ifndef NATMEM_OFFSET
-uae_u8 *natmem_offset; /* with JIT/NATMEM_OFFSET this lives in retrodep/mman.c */
+#ifdef __LIBRETRO_JIT_ENABLE__
+uae_u8 *natmem_reserved; /* natmem_offset lives in retrodep/mman.c */
+#else
+static struct uae_shmid_ds shmids[MAX_SHMID];
+uae_u8 *natmem_reserved, *natmem_offset;
 #endif
 
 // this is handled by the graphics drivers and set up in picasso96.c

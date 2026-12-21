@@ -43,7 +43,7 @@ using namespace std;
 #elif defined(CPU_x86_64)
 /* Parameters are passed in RDI, RSI by default (System V AMD64 ABI). */
 #define JITCALL
-#elif defined(CPU_arm64)
+#elif defined(__LIBRETRO_JIT_ENABLE__) && defined(CPU_arm64)
 /* AAPCS64: parameters are passed in x0, x1. */
 #define JITCALL
 #elif defined(HAVE_FUNC_ATTRIBUTE_REGPARM)

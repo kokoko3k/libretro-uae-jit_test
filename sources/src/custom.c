@@ -15402,7 +15402,10 @@ static uae_u32 custom_wget2(uaecptr addr, bool byte)
 	int hpos = current_hpos();
 
 	sync_copper(hpos);
-	v = custom_wget_1 (hpos, addr, 0, byte); JIT_IO_CYCLES();
+	v = custom_wget_1 (hpos, addr, 0, byte);
+#ifdef __LIBRETRO_JIT_ENABLE__
+	JIT_IO_CYCLES();
+#endif
 #ifdef ACTION_REPLAY
 #ifdef ACTION_REPLAY_COMMON
 	addr &= 0x1fe;

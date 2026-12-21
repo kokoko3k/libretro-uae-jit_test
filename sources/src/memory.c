@@ -107,7 +107,7 @@ static int bogomem_aliasing;
 /* The address space setting used during the last reset.  */
 static bool last_address_space_24;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 addrbank **mem_banks;
 #else
 addrbank *mem_banks[MEMORY_BANKS];
@@ -119,7 +119,7 @@ address (in which case the value in this array is even), OR it holds the
 same value as mem_banks, for those banks that have baseaddr==0. In that
 case, bit 0 is set (the memory access routines will take care of it).  */
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 uae_u8 **baseaddr;
 
 #include "uae/vm.h"

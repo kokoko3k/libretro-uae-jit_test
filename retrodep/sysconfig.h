@@ -7,6 +7,7 @@
  */
 #if defined(WANT_JIT) && defined(__x86_64__)
 #define JIT /* JIT compiler support */
+#define __LIBRETRO_JIT_ENABLE__ 1 /* guards every JIT change made to the original UAE code */
 #define NATMEM_OFFSET natmem_offset
 #define CPU_x86_64 1
 #define CPU_64_BIT 1
@@ -26,6 +27,7 @@
 
 #if defined(WANT_JIT) && defined(__i386__)
 #define JIT /* JIT compiler support */
+#define __LIBRETRO_JIT_ENABLE__ 1 /* guards every JIT change made to the original UAE code */
 #define NATMEM_OFFSET natmem_offset
 #define CPU_i386 1
 #ifdef __linux__
@@ -42,6 +44,7 @@
 
 #if defined(WANT_JIT) && defined(__aarch64__)
 #define JIT /* JIT compiler support (experimental AArch64 backend) */
+#define __LIBRETRO_JIT_ENABLE__ 1
 #define NATMEM_OFFSET natmem_offset
 #define CPU_arm64 1
 #define CPU_64_BIT 1

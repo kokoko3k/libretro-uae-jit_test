@@ -276,7 +276,7 @@ void do_cycles_slow(int cycles_to_add)
 		// when there is free time to do so
 		if (event_check_vsync()) {
 			syncline_cnt = 16;
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 			jit_credit = 0;
 #endif
 			return;
@@ -287,7 +287,7 @@ void do_cycles_slow(int cycles_to_add)
 		if ((pissoff -= cycles_to_add) >= 0)
 			return;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 		/* pissoff is what is left of the slice that was granted at the
 		 * last reload (jit_credit): count what was really used. */
 		cycles_to_add = jit_credit - pissoff;
@@ -304,7 +304,7 @@ void do_cycles_slow(int cycles_to_add)
 
 		if (is_syncline) {
 			if (event_check_vsync()) {
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 				jit_credit = 0;
 #endif
 				return;
@@ -329,7 +329,7 @@ void do_cycles_slow(int cycles_to_add)
 	}
 	currcycle += cycles_to_add;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 	if (currprefs.cachesize && !currprefs.cpu_thread) {
 		/* Let the JIT run until the next event is due. */
 		evt_t next = nextevent - currcycle;

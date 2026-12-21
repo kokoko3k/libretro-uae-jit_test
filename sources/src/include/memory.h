@@ -79,7 +79,7 @@ extern int uae_boot_rom_size;
 extern uaecptr rtarea_base;
 extern uaecptr uaeboard_base;
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 /* The x86-64 JIT addresses these tables with 32-bit absolute addresses:
  * they are allocated in the low 2GB (see memory.c). */
 extern uae_u8 **baseaddr;
@@ -500,12 +500,15 @@ extern addrbank *get_sub_bank(uaecptr *addr);
 
 #define bankindex(addr) (((uaecptr)(addr)) >> 16)
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 extern addrbank **mem_banks;
 #else
 extern addrbank *mem_banks[MEMORY_BANKS];
-#endif
 
+#ifdef JIT
+extern uae_u8 *baseaddr[MEMORY_BANKS];
+#endif
+#endif
 
 #define get_mem_bank(addr) (*mem_banks[bankindex(addr)])
 extern addrbank *get_mem_bank_real(uaecptr);

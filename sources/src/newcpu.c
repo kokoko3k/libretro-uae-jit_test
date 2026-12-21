@@ -1807,7 +1807,11 @@ void set_cpu_caches (bool flush)
 #ifdef JIT
 	if (currprefs.cachesize) {
 		if (currprefs.cpu_model < 68040) {
+#ifdef __LIBRETRO_JIT_ENABLE__
 			set_cache_state (1); /* keep the JIT active even if the program turns the CPU cache off */
+#else
+			set_cache_state (regs.cacr & 1);
+#endif
 			if (regs.cacr & 0x08) {
 				flush_icache (3);
 			}
@@ -5545,7 +5549,11 @@ void exec_nostats (void)
 
 		(*cpufunctbl[r->opcode])(r->opcode);
 
+#ifdef __LIBRETRO_JIT_ENABLE__
 		cpu_cycles = adjust_cycles(4 * CYCLE_UNIT);
+#else
+		cpu_cycles = 4 * CYCLE_UNIT; // adjust_cycles(cpu_cycles);
+#endif
 
 		if (!currprefs.cpu_thread) {
 			do_cycles (cpu_cycles);
@@ -5565,7 +5573,11 @@ void execute_normal(void)
 {
 	struct regstruct *r = &regs;
 	int blocklen;
+#ifdef __LIBRETRO_JIT_ENABLE__
 	struct cpu_history pc_hist[MAXRUN];
+#else
+	cpu_history pc_hist[MAXRUN];
+#endif
 	int total_cycles;
 
 	if (check_for_cache_miss ())
@@ -5580,13 +5592,25 @@ void execute_normal(void)
 		r->opcode = get_jit_opcode();
 
 		special_mem = special_mem_default;
-		pc_hist[blocklen].location = (uae_u16*)r->pc_p; jit_snap_begin(&pc_hist[blocklen]);
+		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
+#ifdef __LIBRETRO_JIT_ENABLE__
+		jit_snap_begin(&pc_hist[blocklen]);
+#endif
 
-		(*cpufunctbl[r->opcode])(r->opcode); jit_snap_end(&pc_hist[blocklen], r->pc_p);
+		(*cpufunctbl[r->opcode])(r->opcode);
+#ifdef __LIBRETRO_JIT_ENABLE__
+		jit_snap_end(&pc_hist[blocklen], r->pc_p);
+#endif
 	
+#ifdef __LIBRETRO_JIT_ENABLE__
 		/* scale the cycles of the instruction by the CPU speed setting,
 		 * like exec_nostats () does */
 		cpu_cycles = adjust_cycles(4 * CYCLE_UNIT);
+#else
+		cpu_cycles = 4 * CYCLE_UNIT;
+
+//		cpu_cycles = adjust_cycles(cpu_cycles);
+#endif
 		if (!currprefs.cpu_thread) {
 			do_cycles (cpu_cycles);
 		}
@@ -5658,10 +5682,18 @@ static void m68k_run_jit(void)
 #endif
 			for (;;) {
 				((compiled_handler*)(pushall_call_handler))();
+#ifdef __LIBRETRO_JIT_ENABLE__
 				if (regs.stopped) jit_wait_stopped(); /* we return from that: check spcflags */
+#else
+				/* Whenever we return from that, we should check spcflags */
+#endif
 				check_uae_int_request();
 				if (regs.spcflags) {
+#ifdef __LIBRETRO_JIT_ENABLE__
 					if (do_specialties(1 << 24)) {
+#else
+					if (do_specialties(0)) {
+#endif
 						STOPTRY;
 						return;
 					}
@@ -10376,7 +10408,7 @@ void dfc_nommu_put_long(uaecptr addr, uae_u32 v)
 	ismoves_nommu = false;
 }
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 /* While the CPU is stopped, STOP is executed again and again (every 4
  * cycles) and only the chipset can end it. In the JIT that is a trip through
  * the interpreter each time: instead let the chipset run up to its next
@@ -10405,7 +10437,7 @@ void jit_wait_stopped(void)
 }
 #endif
 
-#ifdef JIT
+#ifdef __LIBRETRO_JIT_ENABLE__
 /* extra bus time charged for chipset register reads done by compiled code */
 void jit_io_cycles(void)
 {

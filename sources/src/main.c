@@ -1243,7 +1243,9 @@ static int real_main2 (int argc, TCHAR **argv)
 	compiler_init();
 #endif
 #ifdef NATMEM_OFFSET
+#ifdef __LIBRETRO_JIT_ENABLE__
 	preinit_shm ();
+#endif
 	if (!init_shm ()) {
 		if (currprefs.start_gui)
 			uae_restart(&currprefs, -1, NULL);
