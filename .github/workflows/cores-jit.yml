@@ -1,6 +1,6 @@
 name: Cores JIT (master)
 
-# Builds the JIT-enabled cores (Linux x86_64, Linux aarch64, Android arm64)
+# Builds the JIT-enabled cores (Linux x86_64/x86/aarch64, Windows x64/x86, Android arm64)
 # and publishes them in the rolling prerelease "jit-master-latest".
 
 on:
@@ -19,13 +19,35 @@ jobs:
       matrix:
         include:
           - name: linux-x86_64
+            pkgs: ""
+            make: "platform=unix"
             cc: gcc
             cxx: g++
-            pkgs: ""
+            lib: puae_libretro.so
+          - name: linux-x86
+            pkgs: "gcc-multilib g++-multilib"
+            make: "platform=unix"
+            cc: "gcc -m32"
+            cxx: "g++ -m32"
+            lib: puae_libretro.so
           - name: linux-aarch64
+            pkgs: "gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"
+            make: "platform=unix"
             cc: aarch64-linux-gnu-gcc
             cxx: aarch64-linux-gnu-g++
-            pkgs: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+            lib: puae_libretro.so
+          - name: windows-x64
+            pkgs: "gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64"
+            make: "platform=win"
+            cc: x86_64-w64-mingw32-gcc
+            cxx: x86_64-w64-mingw32-g++
+            lib: puae_libretro.dll
+          - name: windows-x86
+            pkgs: "gcc-mingw-w64-i686 g++-mingw-w64-i686"
+            make: "platform=win"
+            cc: i686-w64-mingw32-gcc
+            cxx: i686-w64-mingw32-g++
+            lib: puae_libretro.dll
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,11 +56,12 @@ jobs:
         if: matrix.pkgs != ''
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.pkgs }}
       - name: Build
-        run: make -j"$(nproc)" HAVE_JIT=1 platform=unix CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
+        run: make -j"$(nproc)" HAVE_JIT=1 ${{ matrix.make }} CC="${{ matrix.cc }}" CXX="${{ matrix.cxx }}"
       - name: Collect
         run: |
           mkdir -p out
-          cp puae_libretro.so out/puae_libretro-${{ matrix.name }}-jit.so
+          ext="${{ matrix.lib }}"; ext="${ext##*.}"
+          cp "${{ matrix.lib }}" "out/puae_libretro-${{ matrix.name }}-jit.$ext"
       - uses: actions/upload-artifact@v4
         with:
           name: puae-${{ matrix.name }}-jit

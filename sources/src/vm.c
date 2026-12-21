@@ -259,7 +259,7 @@ bool uae_vm_protect(void *address, int size, int protect)
 	return do_protect(address, size, protect);
 }
 
-#if !defined(_WIN32) && defined(__GNUC__)
+#if defined(__GNUC__)
 /* RetroArch unloads the core library between two games. The big native memory reservation
  * (2GB at 0x80000000) must not outlive it: it would stay mapped in the process and the next
  * game could not get it below 4GB, which the JIT needs. */
@@ -267,15 +267,20 @@ static void *big_reserved;
 static size_t big_reserved_size;
 static void __attribute__((destructor)) vm_release_big_at_unload(void)
 {
-	if (big_reserved)
+	if (big_reserved) {
+#ifdef _WIN32
+		VirtualFree(big_reserved, 0, MEM_RELEASE);
+#else
 		munmap(big_reserved, big_reserved_size);
+#endif
+	}
 	big_reserved = NULL;
 }
 #endif
 
 static bool do_free(void *address, int size)
 {
-#if !defined(_WIN32) && defined(__GNUC__)
+#if defined(__GNUC__)
 	if (address == big_reserved)
 		big_reserved = NULL;
 #endif
@@ -383,7 +388,7 @@ void *uae_vm_reserve(uae_u32 size, int flags)
 		address = try_reserve(0, size, flags);
 	}
 #endif
-#if !defined(_WIN32) && defined(__GNUC__)
+#if defined(__GNUC__)
 	if (address && size >= 0x40000000) {
 		big_reserved = address;
 		big_reserved_size = size;
