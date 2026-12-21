@@ -1,0 +1,81 @@
+name: Cores JIT (master)
+
+# Builds the JIT-enabled cores (Linux x86_64, Linux aarch64, Android arm64)
+# and publishes them in the rolling prerelease "jit-master-latest".
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            cc: gcc
+            cxx: g++
+            pkgs: ""
+          - name: linux-aarch64
+            cc: aarch64-linux-gnu-gcc
+            cxx: aarch64-linux-gnu-g++
+            pkgs: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install cross toolchain
+        if: matrix.pkgs != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.pkgs }}
+      - name: Build
+        run: make -j"$(nproc)" HAVE_JIT=1 platform=unix CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp puae_libretro.so out/puae_libretro-${{ matrix.name }}-jit.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puae-${{ matrix.name }}-jit
+          path: out/*
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build (arm64-v8a, JIT)
+        run: '"$ANDROID_NDK_HOME/ndk-build" -C jni -j"$(nproc)" APP_ABI=arm64-v8a APP_PLATFORM=android-21 HAVE_JIT=1'
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp libs/arm64-v8a/libretro.so out/puae_libretro-android-arm64-jit.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: puae-android-arm64-jit
+          path: out/*
+
+  release:
+    if: github.event_name == 'push'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Recreate prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete jit-master-latest --repo "$GITHUB_REPOSITORY" --cleanup-tag -y || true
+          gh release create jit-master-latest assets/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "JIT master cores (latest)" \
+            --notes "Automatic build of master @ $GITHUB_SHA"

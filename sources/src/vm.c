@@ -259,8 +259,26 @@ bool uae_vm_protect(void *address, int size, int protect)
 	return do_protect(address, size, protect);
 }
 
+#if !defined(_WIN32) && defined(__GNUC__)
+/* RetroArch unloads the core library between two games. The big native memory reservation
+ * (2GB at 0x80000000) must not outlive it: it would stay mapped in the process and the next
+ * game could not get it below 4GB, which the JIT needs. */
+static void *big_reserved;
+static size_t big_reserved_size;
+static void __attribute__((destructor)) vm_release_big_at_unload(void)
+{
+	if (big_reserved)
+		munmap(big_reserved, big_reserved_size);
+	big_reserved = NULL;
+}
+#endif
+
 static bool do_free(void *address, int size)
 {
+#if !defined(_WIN32) && defined(__GNUC__)
+	if (address == big_reserved)
+		big_reserved = NULL;
+#endif
 #ifdef TRACK_ALLOCATIONS
 	uae_u32 allocated_size = remove_allocation(address);
 	assert(allocated_size == size);
@@ -268,7 +286,10 @@ static bool do_free(void *address, int size)
 #ifdef _WIN32
 	return VirtualFree(address, 0, MEM_RELEASE) != 0;
 #else
-	if (munmap(address, size) != 0) {
+	/* sizes of 2GB and more arrive here as negative ints (natmem is 0x80000000): without the
+	 * cast munmap() fails with EINVAL and the area stays reserved, so the next game cannot get
+	 * its native memory below 4GB and the JIT stops with "64-bit pointer" */
+	if (munmap(address, (size_t)(uae_u32)size) != 0) {
 		uae_log("VM: uae_vm_free(%p, %d) munmap failed (%d)\n",
 				address, size, errno);
 		return false;
@@ -360,6 +381,12 @@ void *uae_vm_reserve(uae_u32 size, int flags)
 	}
 	if (address == NULL && (flags & UAE_VM_32BIT) == 0) {
 		address = try_reserve(0, size, flags);
+	}
+#endif
+#if !defined(_WIN32) && defined(__GNUC__)
+	if (address && size >= 0x40000000) {
+		big_reserved = address;
+		big_reserved_size = size;
 	}
 #endif
 	if (address) {
