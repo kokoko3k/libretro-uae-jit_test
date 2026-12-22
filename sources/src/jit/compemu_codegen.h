@@ -270,12 +270,8 @@ extern bigstate live;
 extern int touchcnt;
 
 
+#include "jit_ptr_libretro.h"
 #define IMM uae_s32
-#ifdef CPU_64_BIT
-#define MEMADDR uintptr
-#else
-#define MEMADDR uae_s32
-#endif
 #define R1  uae_u32
 #define R2  uae_u32
 #define R4  uae_u32
@@ -285,15 +281,6 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
-#ifdef CPU_64_BIT
-#define MEMR uintptr
-#define MEMW uintptr
-#define MEMRW uintptr
-#else
-#define MEMR uae_u32
-#define MEMW uae_u32
-#define MEMRW uae_u32
-#endif
 
 #define FW   uae_u32
 #define FR   uae_u32

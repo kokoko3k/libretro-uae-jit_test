@@ -52,22 +52,7 @@ typedef uae_s32 intptr;
 #ifndef UNUSED
 #define UNUSED(x) (void)(x)
 #endif
-#ifdef CPU_64_BIT
-typedef uae_u64 uintptr;
-typedef uae_s64 intptr;
-#define JITPTR (uintptr)
-#define JITMEM(x) ((uintptr)(x))
-#else
-typedef uae_u32 uintptr;
-typedef uae_s32 intptr;
-#define JITPTR (uae_u32)(uintptr)
-#define JITMEM(x) ((uae_u32)(uintptr)(x))
-#endif
-#ifdef CPU_64_BIT
-/* host pointers used as memory operands must keep their full width */
-#undef PTR_TO_UINT32
-#define PTR_TO_UINT32(p) ((uintptr)(p))
-#endif
+#include "jit_ptr_libretro.h"
 
 /* Now that we do block chaining, and also have linked lists on each tag,
    TAGMASK can be much smaller and still do its job. Saves several megs
@@ -337,17 +322,6 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
-#ifdef CPU_64_BIT
-#define MEMADDR uintptr
-#define MEMR uintptr
-#define MEMW uintptr
-#define MEMRW uintptr
-#else
-#define MEMADDR uae_s32
-#define MEMR uae_u32
-#define MEMW uae_u32
-#define MEMRW uae_u32
-#endif
 #define MEMPTR   uintptr
 #define MEMPTRR  MEMPTR
 #define MEMPTRW  MEMPTR
