@@ -4362,11 +4362,7 @@ static void m68k_run_jit (void)
 			set_special (SPCFLAG_INT);
 		}
 		if (regs.spcflags) {
-#ifdef __LIBRETRO_JIT_ENABLE__
-			if (do_specialties (1 << 24)) { /* big budget: a cpu-blocking blitter runs to its end in this call */
-#else
 			if (do_specialties (0)) {
-#endif
 				return;
 			}
 		}
