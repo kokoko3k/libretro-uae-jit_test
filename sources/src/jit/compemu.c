@@ -15808,53 +15808,6 @@ uae_u32 REGPARAM2 op_4880_0_comp_ff(uae_u32 opcode) /* EXT */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4890_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4890_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -15890,63 +15843,6 @@ uae_u32 REGPARAM2 op_4890_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48a0_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca=dodgy?scratchie++:dstreg+8;
-			if (dodgy) {
-				mov_l_rr(srca,8+dstreg);
-			}
-			if (1 && !special_mem && !0 && !(mask & (1 << (7 - dstreg)))) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						offset-=2;
-						mov_l_rr(tmp,15-i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-					}
-				}
-				lea_l_brr(8+dstreg,srca,(uae_s32)offset);
-			} else {
-				int orig=scratchie++;
-				mov_l_rr(orig,8+dstreg);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						sub_l_ri(srca,2);
-						if (15-i == 8+dstreg) {
-							int t2=scratchie++;
-							mov_l_rr(t2,orig);
-							sub_l_ri(t2,2);
-							writeword(srca,t2,scratchie);
-						} else
-							writeword(srca,15-i,scratchie);
-					}
-				}
-				mov_l_rr(8+dstreg,srca);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48a0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -15983,53 +15879,6 @@ uae_u32 REGPARAM2 op_48a0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48a8_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48a8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16065,52 +15914,6 @@ uae_u32 REGPARAM2 op_48a8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b0_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16145,51 +15948,6 @@ uae_u32 REGPARAM2 op_48b0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b8_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -16223,51 +15981,6 @@ uae_u32 REGPARAM2 op_48b8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b9_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b9_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -16301,7 +16014,6 @@ uae_u32 REGPARAM2 op_48b9_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_48c0_0_comp_ff(uae_u32 opcode) /* EXT */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -16323,53 +16035,6 @@ uae_u32 REGPARAM2 op_48c0_0_comp_ff(uae_u32 opcode) /* EXT */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48d0_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48d0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16405,63 +16070,6 @@ uae_u32 REGPARAM2 op_48d0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48e0_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, 8 + dstreg);
-			}
-			if (1 && !special_mem && !0 && !(mask & (1 << (7 - dstreg)))) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						offset-=4;
-						mov_l_rr(tmp,15-i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-					}
-				}
-				lea_l_brr(8+dstreg,srca,(uae_s32)offset);
-			} else {
-				int orig=scratchie++;
-				mov_l_rr(orig,8+dstreg);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						sub_l_ri(srca,4);
-						if (15-i == 8+dstreg) {
-							int t2=scratchie++;
-							mov_l_rr(t2,orig);
-							sub_l_ri(t2,4);
-							writelong(srca,t2,scratchie);
-						} else
-							writelong(srca,15-i,scratchie);
-					}
-				}
-				mov_l_rr(8+dstreg,srca);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48e0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16498,53 +16106,6 @@ uae_u32 REGPARAM2 op_48e0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48e8_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48e8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16580,52 +16141,6 @@ uae_u32 REGPARAM2 op_48e8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f0_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -16660,51 +16175,6 @@ uae_u32 REGPARAM2 op_48f0_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f8_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -16738,51 +16208,6 @@ uae_u32 REGPARAM2 op_48f8_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f9_0_comp_ff(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f9_0_comp_ff(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -16816,7 +16241,6 @@ uae_u32 REGPARAM2 op_48f9_0_comp_ff(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_49c0_0_comp_ff(uae_u32 opcode) /* EXT */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -17501,54 +16925,6 @@ uae_u32 REGPARAM2 op_4abc_0_comp_ff(uae_u32 opcode) /* TST */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4c90_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4c90_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -17584,55 +16960,6 @@ uae_u32 REGPARAM2 op_4c90_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4c98_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, dstreg + 8);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-				lea_l_brr(8+dstreg,srca,offset);
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-				mov_l_rr(8+dstreg,tmp);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4c98_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -17669,54 +16996,6 @@ uae_u32 REGPARAM2 op_4c98_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4ca8_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4ca8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -17752,53 +17031,6 @@ uae_u32 REGPARAM2 op_4ca8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb0_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -17833,52 +17065,6 @@ uae_u32 REGPARAM2 op_4cb0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb8_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -17912,52 +17098,6 @@ uae_u32 REGPARAM2 op_4cb8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb9_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb9_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -17991,55 +17131,6 @@ uae_u32 REGPARAM2 op_4cb9_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cba_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 2;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
-			mov_l_ri(srca, address + PC16off);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cba_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 2;
@@ -18076,58 +17167,6 @@ uae_u32 REGPARAM2 op_4cba_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cbb_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 3;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int pctmp = scratchie++;
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			{
-				mov_l_ri(pctmp,address);
-				calc_disp_ea_020(pctmp, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-				if (1 && !special_mem && !0) {
-					get_n_addr(srca,native,scratchie);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							mov_w_rR(i,native,offset);
-							gen_bswap_16(i);
-							sign_extend_16_rr(i,i);
-							offset+=2;
-						}
-					}
-				} else {
-					int tmp=scratchie++;
-					mov_l_rr(tmp,srca);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							readword(tmp,i,scratchie);
-							sign_extend_16_rr(i,i);
-							add_l_ri(tmp,2);
-						}
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cbb_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 3;
@@ -18165,53 +17204,6 @@ uae_u32 REGPARAM2 op_4cbb_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cd0_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cd0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -18246,53 +17238,6 @@ uae_u32 REGPARAM2 op_4cd0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cd8_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, dstreg + 8);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-				lea_l_brr(8+dstreg,srca,offset);
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-				mov_l_rr(8+dstreg,tmp);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cd8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -18328,52 +17273,6 @@ uae_u32 REGPARAM2 op_4cd8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4ce8_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4ce8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -18408,51 +17307,6 @@ uae_u32 REGPARAM2 op_4ce8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf0_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -18486,50 +17340,6 @@ uae_u32 REGPARAM2 op_4cf0_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf8_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -18562,50 +17372,6 @@ uae_u32 REGPARAM2 op_4cf8_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf9_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf9_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -18638,53 +17404,6 @@ uae_u32 REGPARAM2 op_4cf9_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cfa_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 2;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
-			mov_l_ri(srca, address + PC16off);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cfa_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 2;
@@ -18720,56 +17439,6 @@ uae_u32 REGPARAM2 op_4cfa_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cfb_0_comp_ff(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 3;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int pctmp = scratchie++;
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			{
-				mov_l_ri(pctmp,address);
-				calc_disp_ea_020(pctmp, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-				if (1 && !special_mem && !0) {
-					get_n_addr(srca,native,scratchie);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							mov_l_rR(i,native,offset);
-							gen_bswap_32(i);
-							offset+=4;
-						}
-					}
-				} else {
-					int tmp=scratchie++;
-					mov_l_rr(tmp,srca);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							readlong(tmp,i,scratchie);
-							add_l_ri(tmp,4);
-						}
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cfb_0_comp_ff(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 3;
@@ -18806,7 +17475,6 @@ uae_u32 REGPARAM2 op_4cfb_0_comp_ff(uae_u32 opcode) /* MVMEL */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_4e50_0_comp_ff(uae_u32 opcode) /* LINK */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -48215,53 +46883,6 @@ uae_u32 REGPARAM2 op_4880_0_comp_nf(uae_u32 opcode) /* EXT */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4890_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4890_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48297,63 +46918,6 @@ uae_u32 REGPARAM2 op_4890_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48a0_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca=dodgy?scratchie++:dstreg+8;
-			if (dodgy) {
-				mov_l_rr(srca,8+dstreg);
-			}
-			if (1 && !special_mem && !0 && !(mask & (1 << (7 - dstreg)))) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						offset-=2;
-						mov_l_rr(tmp,15-i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-					}
-				}
-				lea_l_brr(8+dstreg,srca,(uae_s32)offset);
-			} else {
-				int orig=scratchie++;
-				mov_l_rr(orig,8+dstreg);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						sub_l_ri(srca,2);
-						if (15-i == 8+dstreg) {
-							int t2=scratchie++;
-							mov_l_rr(t2,orig);
-							sub_l_ri(t2,2);
-							writeword(srca,t2,scratchie);
-						} else
-							writeword(srca,15-i,scratchie);
-					}
-				}
-				mov_l_rr(8+dstreg,srca);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48a0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48390,53 +46954,6 @@ uae_u32 REGPARAM2 op_48a0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48a8_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48a8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48472,52 +46989,6 @@ uae_u32 REGPARAM2 op_48a8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b0_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48552,51 +47023,6 @@ uae_u32 REGPARAM2 op_48b0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b8_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -48630,51 +47056,6 @@ uae_u32 REGPARAM2 op_48b8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48b9_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_16(tmp);
-						mov_w_Rr(native,tmp,offset);
-						offset+=2;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writeword(tmp,i,scratchie);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48b9_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -48708,7 +47089,6 @@ uae_u32 REGPARAM2 op_48b9_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_48c0_0_comp_nf(uae_u32 opcode) /* EXT */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -48725,53 +47105,6 @@ uae_u32 REGPARAM2 op_48c0_0_comp_nf(uae_u32 opcode) /* EXT */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48d0_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48d0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48807,63 +47140,6 @@ uae_u32 REGPARAM2 op_48d0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48e0_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, 8 + dstreg);
-			}
-			if (1 && !special_mem && !0 && !(mask & (1 << (7 - dstreg)))) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						offset-=4;
-						mov_l_rr(tmp,15-i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-					}
-				}
-				lea_l_brr(8+dstreg,srca,(uae_s32)offset);
-			} else {
-				int orig=scratchie++;
-				mov_l_rr(orig,8+dstreg);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						sub_l_ri(srca,4);
-						if (15-i == 8+dstreg) {
-							int t2=scratchie++;
-							mov_l_rr(t2,orig);
-							sub_l_ri(t2,4);
-							writelong(srca,t2,scratchie);
-						} else
-							writelong(srca,15-i,scratchie);
-					}
-				}
-				mov_l_rr(8+dstreg,srca);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48e0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48900,53 +47176,6 @@ uae_u32 REGPARAM2 op_48e0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48e8_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48e8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -48982,52 +47211,6 @@ uae_u32 REGPARAM2 op_48e8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f0_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -49062,51 +47245,6 @@ uae_u32 REGPARAM2 op_48f0_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f8_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -49140,51 +47278,6 @@ uae_u32 REGPARAM2 op_48f8_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_48f9_0_comp_nf(uae_u32 opcode) /* MVMLE */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		int tmp=scratchie++;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rr(tmp,i);
-						gen_bswap_32(tmp);
-						mov_l_Rr(native,tmp,offset);
-						offset+=4;
-					}
-				}
-			} else {
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						writelong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_48f9_0_comp_nf(uae_u32 opcode) /* MVMLE */
 {
 	uae_u32 dodgy=0;
@@ -49218,7 +47311,6 @@ uae_u32 REGPARAM2 op_48f9_0_comp_nf(uae_u32 opcode) /* MVMLE */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_49c0_0_comp_nf(uae_u32 opcode) /* EXT */
 {
 	uae_s32 srcreg = (opcode & 7);
@@ -50033,54 +48125,6 @@ uae_u32 REGPARAM2 op_4c3c_0_comp_nf(uae_u32 opcode) /* MULL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4c90_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4c90_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50116,55 +48160,6 @@ uae_u32 REGPARAM2 op_4c90_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4c98_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, dstreg + 8);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-				lea_l_brr(8+dstreg,srca,offset);
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-				mov_l_rr(8+dstreg,tmp);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4c98_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50201,54 +48196,6 @@ uae_u32 REGPARAM2 op_4c98_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4ca8_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4ca8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50284,53 +48231,6 @@ uae_u32 REGPARAM2 op_4ca8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb0_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50365,52 +48265,6 @@ uae_u32 REGPARAM2 op_4cb0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb8_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -50444,52 +48298,6 @@ uae_u32 REGPARAM2 op_4cb8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cb9_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cb9_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -50523,55 +48331,6 @@ uae_u32 REGPARAM2 op_4cb9_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cba_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 2;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
-			mov_l_ri(srca, address + PC16off);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_w_rR(i,native,offset);
-						gen_bswap_16(i);
-						sign_extend_16_rr(i,i);
-						offset+=2;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readword(tmp,i,scratchie);
-						sign_extend_16_rr(i,i);
-						add_l_ri(tmp,2);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cba_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 2;
@@ -50608,58 +48367,6 @@ uae_u32 REGPARAM2 op_4cba_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cbb_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 3;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int pctmp = scratchie++;
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			{
-				mov_l_ri(pctmp,address);
-				calc_disp_ea_020(pctmp, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-				if (1 && !special_mem && !0) {
-					get_n_addr(srca,native,scratchie);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							mov_w_rR(i,native,offset);
-							gen_bswap_16(i);
-							sign_extend_16_rr(i,i);
-							offset+=2;
-						}
-					}
-				} else {
-					int tmp=scratchie++;
-					mov_l_rr(tmp,srca);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							readword(tmp,i,scratchie);
-							sign_extend_16_rr(i,i);
-							add_l_ri(tmp,2);
-						}
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cbb_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 3;
@@ -50697,53 +48404,6 @@ uae_u32 REGPARAM2 op_4cbb_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cd0_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = dodgy ? scratchie++ : dstreg + 8;
-			if (dodgy) {
-				mov_l_rr(srca, dstreg + 8);
-			}
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cd0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50778,53 +48438,6 @@ uae_u32 REGPARAM2 op_4cd0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cd8_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, dstreg + 8);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-				lea_l_brr(8+dstreg,srca,offset);
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-				mov_l_rr(8+dstreg,tmp);
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cd8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50860,52 +48473,6 @@ uae_u32 REGPARAM2 op_4cd8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4ce8_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_rr(srca, 8 + dstreg);
-			lea_l_brr(srca, srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4ce8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -50940,51 +48507,6 @@ uae_u32 REGPARAM2 op_4ce8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf0_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dstreg = opcode & 7;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			calc_disp_ea_020(dstreg + 8, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dstreg = opcode & 7;
@@ -51018,50 +48540,6 @@ uae_u32 REGPARAM2 op_4cf0_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf8_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2));
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -51094,50 +48572,6 @@ uae_u32 REGPARAM2 op_4cf8_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cf9_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			mov_l_ri(srca, comp_get_ilong((m68k_pc_offset+=4)-4)); /* absl */
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cf9_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_u32 dodgy=0;
@@ -51170,53 +48604,6 @@ uae_u32 REGPARAM2 op_4cf9_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cfa_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 2;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			uae_s32 PC16off = (uae_s32)(uae_s16)comp_get_iword((m68k_pc_offset+=2)-2);
-			mov_l_ri(srca, address + PC16off);
-			if (1 && !special_mem && !0) {
-				get_n_addr(srca,native,scratchie);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						mov_l_rR(i,native,offset);
-						gen_bswap_32(i);
-						offset+=4;
-					}
-				}
-			} else {
-				int tmp=scratchie++;
-				mov_l_rr(tmp,srca);
-				for (i=0;i<16;i++) {
-					if ((mask>>i)&1) {
-						readlong(tmp,i,scratchie);
-						add_l_ri(tmp,4);
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cfa_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 2;
@@ -51252,56 +48639,6 @@ uae_u32 REGPARAM2 op_4cfa_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
-#ifdef CPU_arm64
-/* AArch64: MOVEM as in the master (base register in the list, sign extension) */
-uae_u32 REGPARAM2 op_4cfb_0_comp_nf(uae_u32 opcode) /* MVMEL */
-{
-	uae_s32 dstreg = 3;
-	uae_u32 dodgy=0;
-	uae_u32 m68k_pc_offset_thisinst=m68k_pc_offset;
-	m68k_pc_offset+=2;
-	{
-		uae_u8 scratchie=S1;
-		uae_u16 mask = comp_get_iword((m68k_pc_offset+=2)-2);
-		int native=scratchie++;
-		int i;
-		signed char offset=0;
-		{
-			int pctmp = scratchie++;
-			int srca = scratchie++;
-			uae_u32 address = start_pc + ((char *)comp_pc_p - (char *)start_pc_p) + m68k_pc_offset;
-			{
-				mov_l_ri(pctmp,address);
-				calc_disp_ea_020(pctmp, comp_get_iword((m68k_pc_offset+=2)-2), srca, scratchie);
-				if (1 && !special_mem && !0) {
-					get_n_addr(srca,native,scratchie);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							mov_l_rR(i,native,offset);
-							gen_bswap_32(i);
-							offset+=4;
-						}
-					}
-				} else {
-					int tmp=scratchie++;
-					mov_l_rr(tmp,srca);
-					for (i=0;i<16;i++) {
-						if ((mask>>i)&1) {
-							readlong(tmp,i,scratchie);
-							add_l_ri(tmp,4);
-						}
-					}
-				}
-			}
-		}
-	}
-	if (m68k_pc_offset > 100) {
-		sync_m68k_pc();
-	}
-	return 0;
-}
-#else
 uae_u32 REGPARAM2 op_4cfb_0_comp_nf(uae_u32 opcode) /* MVMEL */
 {
 	uae_s32 dstreg = 3;
@@ -51338,7 +48675,6 @@ uae_u32 REGPARAM2 op_4cfb_0_comp_nf(uae_u32 opcode) /* MVMEL */
 }}}	 if (m68k_pc_offset>100) sync_m68k_pc();
 return 0;
 }
-#endif
 uae_u32 REGPARAM2 op_4e50_0_comp_nf(uae_u32 opcode) /* LINK */
 {
 	uae_s32 srcreg = (opcode & 7);

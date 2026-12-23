@@ -783,8 +783,15 @@ genmovemel (uae_u16 opcode)
 		  "\t\t\tadd_l_ri(tmp,4);\n");
 	break;
     case sz_word:
+#ifdef GEN_A64_EXTRA
+	/* AArch64 only: the loaded word is sign extended on this path too */
+	comprintf("\t\t\treadword(tmp,i,scratchie);\n"
+		  "\t\t\tsign_extend_16_rr(i,i);\n"
+		  "\t\t\tadd_l_ri(tmp,2);\n");
+#else
 	comprintf("\t\t\treadword(tmp,i,scratchie);\n"
 		  "\t\t\tadd_l_ri(tmp,2);\n");
+#endif
 	break;
     default: abort();
     }
@@ -814,6 +821,13 @@ genmovemle (uae_u16 opcode)
        on her, but unfortunately, gfx mem isn't "real" mem, and thus that
        act of cleverness means that movmle must pay attention to special_mem,
        or Genetic Species is a rather boring-looking game ;-) */
+#ifdef GEN_A64_EXTRA
+    /* AArch64 only: with -(An) and An in the register list the stored value of
+       An is the one it had before the instruction: use the slow path */
+    if (table68k[opcode].dmode == Apdi)
+	comprintf("\tif (1 && !special_mem && !(mask & (1 << (7 - dstreg)))) {\n");
+    else
+#endif
     comprintf("\tif (1 && !special_mem) {\n");
     comprintf("\tget_n_addr(srca,native,scratchie);\n");
 
@@ -881,16 +895,43 @@ genmovemle (uae_u16 opcode)
 	}
     }
     else {  /* Pre-decrement */
+#ifdef GEN_A64_EXTRA
+	/* AArch64 only: An in the register list stores its value from before the instruction */
+	comprintf("\tint orig=scratchie++;\n"
+		  "\tmov_l_rr(orig,8+dstreg);\n");
+#endif
 	comprintf("\tfor (i=0;i<16;i++) {\n"
 		  "\t\tif ((mask>>i)&1) {\n");
 	switch(table68k[opcode].size) {
 	 case sz_long:
+#ifdef GEN_A64_EXTRA
+	    comprintf("\t\t\tsub_l_ri(srca,4);\n"
+		      "\t\t\tif (15-i == 8+dstreg) {\n"
+		      "\t\t\t\tint t2=scratchie++;\n"
+		      "\t\t\t\tmov_l_rr(t2,orig);\n"
+		      "\t\t\t\tsub_l_ri(t2,4);\n"
+		      "\t\t\t\twritelong(srca,t2,scratchie);\n"
+		      "\t\t\t} else\n"
+		      "\t\t\t\twritelong(srca,15-i,scratchie);\n");
+#else
 	    comprintf("\t\t\tsub_l_ri(srca,4);\n"
 		      "\t\t\twritelong(srca,15-i,scratchie);\n");
+#endif
 	    break;
 	 case sz_word:
+#ifdef GEN_A64_EXTRA
+	    comprintf("\t\t\tsub_l_ri(srca,2);\n"
+		      "\t\t\tif (15-i == 8+dstreg) {\n"
+		      "\t\t\t\tint t2=scratchie++;\n"
+		      "\t\t\t\tmov_l_rr(t2,orig);\n"
+		      "\t\t\t\tsub_l_ri(t2,2);\n"
+		      "\t\t\t\twriteword(srca,t2,scratchie);\n"
+		      "\t\t\t} else\n"
+		      "\t\t\t\twriteword(srca,15-i,scratchie);\n");
+#else
 	    comprintf("\t\t\tsub_l_ri(srca,2);\n"
 		      "\t\t\twriteword(srca,15-i,scratchie);\n");
+#endif
 	    break;
 	 default: abort();
 	}
@@ -2074,7 +2115,7 @@ gen_opcode (unsigned long int opcode)
 	comprintf("\tm68k_pc_offset=0;\n");
 	comprintf("\tadd_l(PC_P,src);\n");
 
-	comprintf("\tcomp_pc_p=(uae_u8*)VALUE_TO_PTR(get_const(PC_P));\n");
+	comprintf("\tcomp_pc_p=JIT_PC_PTR(get_const(PC_P));\n");
 	break;
      case i_Bcc:
 	comprintf("\tuae_u32 v1,v2;\n");
@@ -2111,7 +2152,7 @@ gen_opcode (unsigned long int opcode)
 	switch(curi->cc) {
 	 case 0:  /* Unconditional jump */
 	    comprintf("\tmov_l_rr(PC_P,src);\n");
-	    comprintf("\tcomp_pc_p=(uae_u8*)VALUE_TO_PTR(get_const(PC_P));\n");
+	    comprintf("\tcomp_pc_p=JIT_PC_PTR(get_const(PC_P));\n");
 	    break;
 	 case 1: break; /* This is silly! */
 #if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
