@@ -49,7 +49,7 @@ jobs:
       - name: Collect
         run: |
           mkdir -p dist
-          cp "libs/$ABI/libretro.so" "dist/puae2021_libretro_android_${ABI}$([ "$JIT" = 1 ] && echo _jit).so"
+          cp "libs/$ABI/libretro.so" "dist/puae2021_libretro_android.so"
 
       - uses: actions/upload-artifact@v4
         with:

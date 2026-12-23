@@ -73,8 +73,7 @@ jobs:
       - name: Collect
         run: |
           mkdir -p dist
-          ext="${{ matrix.lib }}"; ext="${ext##*.}"
-          cp "${{ matrix.lib }}" "dist/puae2021_libretro_${{ matrix.name }}_jit.$ext"
+          cp "${{ matrix.lib }}" dist/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -102,7 +101,7 @@ jobs:
         run: |
           mkdir -p dist
           ls -l jni/../libs/arm64-v8a/libretro.so
-          cp libs/arm64-v8a/libretro.so dist/puae2021_libretro_android_arm64-v8a_jit.so
+          cp libs/arm64-v8a/libretro.so dist/puae2021_libretro_android.so
 
       - uses: actions/upload-artifact@v4
         with:
@@ -121,15 +120,21 @@ jobs:
         with:
           pattern: puae2021-*-jit
           path: dist
-          merge-multiple: true
 
       - name: Publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -l dist
+          # the libraries keep their default file names (puae2021_libretro.so/.dll,
+          # puae2021_libretro_android.so); the platform is in the name of the zip
+          mkdir -p assets
+          for d in dist/*/; do
+            n="$(basename "$d")"; n="${n#puae2021-}"; n="${n%-jit}"
+            (cd "$d" && zip -9 -q "$GITHUB_WORKSPACE/assets/puae2021_libretro_${n}_jit.zip" *)
+          done
+          ls -l assets
           gh release delete jit-latest --cleanup-tag --yes || true
-          gh release create jit-latest dist/* --prerelease --target "$GITHUB_SHA" \
+          gh release create jit-latest assets/* --prerelease --target "$GITHUB_SHA" \
             --title "JIT cores (latest build of puae2021-jit)" \
             --notes "Automatic build of commit $GITHUB_SHA. The JIT is switched on and off with the puae_jit core option. Linux x86_64, Linux x86, Linux AArch64, Windows x64, Windows x86, Android arm64."
