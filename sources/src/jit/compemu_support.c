@@ -653,36 +653,7 @@ STATIC_INLINE uae_u8* get_target(void)
  ********************************************************************/
 
 #ifdef CPU_arm64
-#include "flags_arm.h"
-/* names used by the AArch64 files (from the master branch engine) */
-static void invalidate_block(blockinfo* bi);
-static void raise_in_cl_list(blockinfo* bi);
-#define unlock2(r) unlock(r)
-/* while a64_probe() tries every opcode, a missing piece must not abort the run */
-#include <setjmp.h>
-#include <stdarg.h>
-#include <unistd.h>
-static jmp_buf a64_probe_jb;
-static int a64_probing;
-static char a64_probe_msg[160];
-static void a64_abort(const char *fmt, ...)
-{
-	char b[256];
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(b, sizeof b, fmt, ap);
-	va_end(ap);
-	if (a64_probing) {
-		strncpy(a64_probe_msg, b, sizeof a64_probe_msg - 1);
-		longjmp(a64_probe_jb, 1);
-	}
-	/* the core's stderr is not usable (sysconfig.h): say it with write(2) too */
-	if (write(2, b, strlen(b)) < 0) { }
-	(jit_abort)("%s", b);
-}
-#define jit_abort(...) a64_abort(__VA_ARGS__)
-#include "codegen_arm64.c"
-
+#include "compemu_arm64_prelude.h"
 #else
 #include "codegen_x86.c"
 
@@ -1828,20 +1799,7 @@ static void fflags_into_flags_internal(uae_u32 tmp)
  */
 
 #ifdef CPU_arm64
-/* debug helpers of the master engine used by the midfuncs */
-#define jit_log2(...) ((void)0)
-#define log_vwrite(r) ((void)0)
-#include "compemu_midfunc_arm64.c"
-/* FPU constants: no AArch64 FPU code (compfpu is not enabled) */
-void fmovl_ri(FW r, IMMS i) { jit_abort(_T("fmovl_ri: no FPU on AArch64")); }
-void fmovs_ri(FW r, IMM i) { jit_abort(_T("fmovs_ri: no FPU on AArch64")); }
-void fmov_ri(FW r, IMM i1, IMM i2) { jit_abort(_T("fmov_ri: no FPU on AArch64")); }
-void fmov_ext_ri(FW r, IMM i1, IMM i2, IMM i3) { jit_abort(_T("fmov_ext_ri: no FPU on AArch64")); }
-/* compemu.c still has the x86 names: real variants come with translation */
-void gen_bswap_32(uae_u32 r) { mid_bswap_32(r); }
-void gen_bswap_16(uae_u32 r) { mid_bswap_16(r); }
-/* the 2021 compemu.c calls setzflg_l(r); the AArch64 one needs a scratch register */
-void setzflg_l(RW4 r) { simulate_bsf(S11, r); }
+#include "compemu_arm64_midfunc_glue.h"
 #else
 MIDFUNC(0,live_flags,(void))
 {
@@ -5823,52 +5781,7 @@ static void check_checksum(void)
 
 
 #ifdef CPU_arm64
-STATIC_INLINE void create_popalls(void)
-{
-	current_compile_p=popallspace;
-	set_target(current_compile_p);
-
-	/* single entry: save x28/x30, x28 = base of the Amiga memory */
-	pushall_call_handler = get_target();
-	raw_push_regs_to_preserve();
-	raw_mov_l_rm(REG_PC_TMP,(uintptr)&regs.pc_p);
-	raw_and_l_ri(REG_PC_TMP,TAGMASK);
-	raw_jmp_m_indexed((uintptr)cache_tags,REG_PC_TMP,sizeof(cacheline));
-
-	/* exit points */
-	align_target(16);
-	popall_do_nothing=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)do_nothing);
-	align_target(16);
-	popall_execute_normal=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)execute_normal);
-	align_target(16);
-	popall_cache_miss=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)cache_miss);
-	align_target(16);
-	popall_smc_miss=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)smc_miss);
-	align_target(16);
-	popall_recompile_block=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)recompile_block);
-	align_target(16);
-	popall_exec_nostats=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)exec_nostats);
-	align_target(16);
-	popall_check_checksum=get_target();
-	raw_pop_preserved_regs();
-	raw_jmp((uintptr)check_checksum);
-
-	flush_cpu_icache((void *)popallspace, (void *)get_target());
-	current_compile_p=get_target();
-}
-
+#include "compemu_translate_arm64.c"
 #else
 STATIC_INLINE void create_popalls(void)
 {
@@ -6630,7 +6543,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 							branchadd=(uae_s8*)get_target();
 							emit_byte(0);
 #endif
-							raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+							raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 							//JITLOG("raw_jmp target 0x%016x, popall_do_nothing 0x%016x", target, popall_do_nothing)
 							raw_jmp(VALUE_TO_PTR(popall_do_nothing));
 #ifdef CPU_arm64
@@ -6705,7 +6618,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				tbi=get_blockinfo_addr_new((void*)VALUE_TO_PTR(t1),1);
 				match_states(&(tbi->env));
 				//flush(1); /* Can only get here if was_comp==1 */
-				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+				raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 #ifdef CPU_arm64
 				raw_jcc_l_oponly(NATIVE_CC_PL);
 				tba=(uae_u32*)get_target();
@@ -6732,7 +6645,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 				match_states(&(tbi->env));
 
 				//flush(1); /* Can only get here if was_comp==1 */
-				raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+				raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 #ifdef CPU_arm64
 				raw_jcc_l_oponly(NATIVE_CC_PL);
 				tba=(uae_u32*)get_target();
@@ -6766,7 +6679,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 
 					raw_and_l_ri(r,TAGMASK);
 					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
-					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+					raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 #ifdef CPU_arm64
 					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(cacheline),NATIVE_CC_PL);
 #else
@@ -6786,7 +6699,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 					tbi=get_blockinfo_addr_new((void*)VALUE_TO_PTR(v),1);
 					match_states(&(tbi->env));
 
-					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+					raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 #ifdef CPU_arm64
 					raw_jcc_l_oponly(NATIVE_CC_PL);
 					tba=(uae_u32*)get_target();
@@ -6813,7 +6726,7 @@ void compile_block(cpu_history* pc_hist, int blocklen, int totcycles)
 
 					raw_and_l_ri(r,TAGMASK);
 					raw_mov_q_ri(r2,JITPTR popall_do_nothing);
-					raw_sub_l_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
+					raw_sub_cycles_mi(VALUE_TO_PTR(&countdown),scaled_cycles(totcycles));
 #ifdef CPU_arm64
 					raw_cmov_l_rm_indexed(r2,(uintptr)cache_tags,r,sizeof(cacheline),NATIVE_CC_PL);
 #else

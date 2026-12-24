@@ -58,7 +58,7 @@ jobs:
 
       - name: Check the generated JIT sources
         if: matrix.name == 'linux-x86_64'
-        run: sources/src/jit/gen_check.sh
+        run: retrodep/jit/gen_check.sh
 
       - name: Build
         env:

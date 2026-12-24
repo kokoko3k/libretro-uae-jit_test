@@ -86,7 +86,7 @@ privileged instructions (these stay interpreted on purpose).
 
 ## AArch64: nearly everything translated (2026-12-13)
 New mechanism: `gencomp.c` has `#ifdef GEN_A64_EXTRA` cases (default output unchanged).
-`sources/src/jit/gen_a64_extra.sh <repo root> <work dir>` builds gencomp twice and writes
+`retrodep/jit/gen_a64_extra.sh <repo root> <work dir>` builds gencomp twice and writes
 `compemu_a64_extra.c` (generated, do not edit): the handlers that are new or differ from the committed
 `compemu.c`, renamed `a64x_*`, plus a table `a64_extra_tbl[]` that `build_comp()` installs after the
 normal tables (CPU_arm64 only; the x86 tables are untouched).  To change one of these instructions,
@@ -126,7 +126,7 @@ compare puae2021 cores before/after on the RP5 before drawing conclusions.
 ## x86: ROXL/ROXR (immediate count), DIVU.W and DIVS.W translated (2026-12-15)
 
 The generic gencomp refuses these, so on x86 they ran in the interpreter.  They now have their own
-handlers, generated like the AArch64 ones: `sources/src/jit/gen_x86_extra.sh <repo root> <work dir>`
+handlers, generated like the AArch64 ones: `retrodep/jit/gen_x86_extra.sh <repo root> <work dir>`
 builds gencomp with `-DGEN_X86_EXTRA` and writes `compemu_x86_extra.c` (GENERATED, do not edit).
 Support code (rcl/rcr, div/idiv, the exit through the interpreter for a zero divisor, selftest) is in
 `compemu_midfunc_x86_extra.c`; both are `#include`d by compemu_support.c only without CPU_arm64.

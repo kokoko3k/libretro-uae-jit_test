@@ -16,8 +16,8 @@ include $(CORE_DIR)/Makefile.common
 # is built otherwise.
 ifeq ($(HAVE_JIT),1)
 ifneq (,$(filter $(TARGET_ARCH_ABI),arm64-v8a x86_64))
-CFLAGS += -DJIT -DWANT_JIT -I$(CORE_DIR)/sources/src/jit -include $(CORE_DIR)/sources/src/jit/jit_conf_libretro.h
-SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c $(EMU)/jit/jit_glue_libretro.c
+CFLAGS += -DJIT -DWANT_JIT -I$(CORE_DIR)/sources/src/jit -I$(CORE_DIR)/retrodep/jit -include $(CORE_DIR)/retrodep/jit/jit_conf_libretro.h
+SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c $(CORE_DIR)/retrodep/jit/jit_glue_libretro.c
 JIT_LDLIBS := -lm
 endif
 endif

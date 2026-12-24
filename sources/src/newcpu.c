@@ -54,11 +54,7 @@ STATIC_INLINE void build_comp (void) {}
 STATIC_INLINE bool check_prefs_changed_comp (void) { return false; }
 #endif
 /* For faster JIT cycles handling */
-#ifdef __LIBRETRO_JIT_ENABLE__
-signed PISSOFF_T pissoff = 0;
-#else
 signed long pissoff = 0;
-#endif
 
 /* Opcode of faulting instruction */
 static uae_u16 last_op_for_exception_3;
@@ -5121,12 +5117,6 @@ void m68k_go (int may_quit)
 #endif
 		run_func ();
 		unset_special (SPCFLAG_BRK | SPCFLAG_MODE_CHANGE);
-#ifdef __LIBRETRO_JIT_ENABLE__
-		/* retro_flush_screen() raises flag 1 to leave the cpu loop at the end
-		 * of a frame; if it stays set, the JIT ends every block after a
-		 * single instruction. */
-		unset_special (1);
-#endif
 
 #ifdef __LIBRETRO__
 		if (libretro_frame_end)

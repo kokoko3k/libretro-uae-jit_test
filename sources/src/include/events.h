@@ -81,17 +81,7 @@ enum {
 };
 
 extern int pissoff_value;
-#ifdef __LIBRETRO_JIT_ENABLE__
-#if defined(__x86_64__) || defined(__aarch64__)
-/* the generated block prologue decrements it with a 32 bit instruction */
-#define PISSOFF_T int
-#else
-#define PISSOFF_T long
-#endif
-extern signed PISSOFF_T pissoff;
-#else
 extern signed long pissoff;
-#endif
 
 #define countdown pissoff
 #define do_cycles do_cycles_slow

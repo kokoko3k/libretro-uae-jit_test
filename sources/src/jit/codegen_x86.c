@@ -1189,6 +1189,20 @@ LOWFUNC(WRITE,RMW,2,raw_sub_l_mi,(MEMRW d, MEMADDR s))
 	SUBLim(s, d, X86_NOREG, X86_NOREG, 1);
 }
 
+/* [d] -= s on the cycle counter (pissoff, a signed long): as wide as the counter, so that the
+ * sign flag and the value seen by the C code agree on LP64 hosts, where long is 64 bit. */
+LOWFUNC(WRITE,RMW,2,raw_sub_cycles_mi,(MEMRW d, MEMADDR s))
+{
+	addr32_abs((uintptr)d);
+#ifdef CPU_x86_64
+	if (sizeof(pissoff) == 8) {
+		SUBQim(s, d, X86_NOREG, X86_NOREG, 1);
+		return;
+	}
+#endif
+	SUBLim(s, d, X86_NOREG, X86_NOREG, 1);
+}
+
 LOWFUNC(WRITE,READ,2,raw_cmp_l_mi,(MEMR d, MEMADDR s))
 {
 	addr32_abs((uintptr)d);

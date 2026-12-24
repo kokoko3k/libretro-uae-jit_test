@@ -53,6 +53,7 @@ typedef uae_s32 intptr;
 #define UNUSED(x) (void)(x)
 #endif
 #include "jit_ptr_libretro.h"
+#include "jit_call_libretro.h"
 
 /* Now that we do block chaining, and also have linked lists on each tag,
    TAGMASK can be much smaller and still do its job. Saves several megs
@@ -93,7 +94,7 @@ typedef union {
     struct blockinfo_t* bi;
 } cacheline;
 
-extern signed PISSOFF_T pissoff;
+extern signed long pissoff;
 
 #define USE_OPTIMIZER 0
 #define USE_LOW_OPTIMIZER 0

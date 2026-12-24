@@ -736,6 +736,20 @@ void retro_flush_screen (struct vidbuf_description *gfxinfo, int ystart, int yen
    set_special(1);
 }
 
+extern int m68k_go(int may_quit, int resume);
+
+/* One frame of emulation (m68k_go returns right after retro_flush_screen() has raised the
+ * frame end). retro_flush_screen() also raises special flag 1 to leave the cpu loop; with the
+ * JIT it must not stay set: it makes the JIT end every block after a single instruction. */
+int retro_m68k_go(int may_quit, int resume)
+{
+   int ret = m68k_go(may_quit, resume);
+#ifdef WANT_JIT
+   unset_special(1);
+#endif
+   return ret;
+}
+
 void retro_flush_block (struct vidbuf_description *gfxinfo, int ystart, int yend)
 {
 }

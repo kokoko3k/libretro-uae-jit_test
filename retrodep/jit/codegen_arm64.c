@@ -290,6 +290,28 @@ LOWFUNC_A64 raw_sub_l_mi(uintptr mem, uae_u32 imm)
 	a64_ldst_off(A64_STR_W, REG_WORK2, REG_WORK1, off);
 }
 
+/* [mem] -= imm on the cycle counter (pissoff, a signed long): as wide as the counter, so that
+ * the flags and the value seen by the C code agree where long is 64 bit. */
+LOWFUNC_A64 raw_sub_cycles_mi(uintptr mem, uae_u32 imm)
+{
+	uae_u32 off;
+	if (sizeof(pissoff) != 8) {
+		raw_sub_l_mi(mem, imm);
+		return;
+	}
+	off = a64_addr_base(REG_WORK1, mem, 3);
+	a64_ldst_off(A64_LDR_X, REG_WORK2, REG_WORK1, off);
+	if (imm < 4096) {
+		a64_emit(0xF1000000 | (imm << 10) | (REG_WORK2 << 5) | REG_WORK2);   /* subs x17,x17,#imm */
+	} else {
+		a64_emit(0xF81F0FEF);                                                /* str x15,[sp,#-16]! */
+		a64_mov32_imm(15, imm);
+		a64_emit(0xEB000000 | (15 << 16) | (REG_WORK2 << 5) | REG_WORK2);    /* subs x17,x17,x15 */
+		a64_emit(0xF84107EF);                                                /* ldr x15,[sp],#16 */
+	}
+	a64_ldst_off(A64_STR_X, REG_WORK2, REG_WORK1, off);
+}
+
 LOWFUNC_A64 raw_add_l_mi(uintptr mem, uae_u32 imm)
 {
 	uae_u32 off = a64_addr_base(REG_WORK1, mem, 2);
