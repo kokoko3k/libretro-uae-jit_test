@@ -20,7 +20,7 @@ JIT_SOURCES_CXX :=
 JIT_CPPFLAGS :=
 ifeq ($(HAVE_JIT),1)
 ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
-COREFLAGS += -DWANT_JIT
+COREFLAGS += -DWANT_JIT -I$(RETRODEP)/jit
 JIT_SOURCES_CXX := $(EMU)/jit/compemu_support.cpp
 JIT_CPPFLAGS := -DUAE
 SOURCES_C += $(EMU)/vm.c $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c

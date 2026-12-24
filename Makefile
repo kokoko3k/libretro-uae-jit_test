@@ -347,6 +347,7 @@ include Makefile.common
 # ---------------------------------------------------------------------------
 ifeq ($(HAVE_JIT),1)
    LDFLAGS += -lm
+   INCFLAGS += -I$(RETRODEP)/jit
    CFLAGS   += -DWANT_JIT
    CXXFLAGS += -DWANT_JIT
    # GCC >= 13 rejects 'addrbank *addrbank' (memory.h) in C++ code

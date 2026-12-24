@@ -20,7 +20,7 @@
  *  (at your option) any later version.
  */
 
-#include "flags_arm.h"
+#include "jit/flags_arm.h"
 
 #define REG_RESULT 0
 #define REG_PAR1 0

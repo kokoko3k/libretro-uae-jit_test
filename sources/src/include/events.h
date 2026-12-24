@@ -76,15 +76,6 @@ enum {
 
 extern int pissoff_value;
 extern int pissoff;
-#ifdef __LIBRETRO_JIT_ENABLE__
-extern int jit_credit;
-extern void jit_wait_stopped(void);
-/* cycles of the current JIT slice already consumed but not yet added to currcycle */
-#define JIT_SLICE_USED() (currprefs.cachesize && pissoff >= 0 ? jit_credit - pissoff : 0)
-extern void jit_io_cycles(void);
-/* chipset register reads made by compiled code cost bus time too */
-#define JIT_IO_CYCLES() do { if (currprefs.cachesize) jit_io_cycles(); } while (0)
-#endif
 
 #define countdown pissoff
 #define do_cycles do_cycles_slow
@@ -98,17 +89,8 @@ STATIC_INLINE void cycles_do_special (void)
 {
 #ifdef JIT
 	if (currprefs.cachesize) {
-#ifdef __LIBRETRO_JIT_ENABLE__
-		if (pissoff >= 0) {
-			/* stop the JIT at the end of the current block, but keep
-			 * track of the cycles of the slice that were really used */
-			jit_credit -= pissoff;
-			pissoff = -1;
-		}
-#else
 		if (pissoff >= 0)
 			pissoff = -1;
-#endif
 	} else
 #endif
 	{
@@ -139,11 +121,7 @@ STATIC_INLINE void set_cycles (evt_t x)
 
 STATIC_INLINE int current_hpos_safe(void)
 {
-#ifdef __LIBRETRO_JIT_ENABLE__
-    int hp = (int)((get_cycles() + JIT_SLICE_USED() - eventtab[ev_hsync].oldcycles)) / CYCLE_UNIT;
-#else
     int hp = (int)((get_cycles() - eventtab[ev_hsync].oldcycles)) / CYCLE_UNIT;
-#endif
 	return hp;
 }
 

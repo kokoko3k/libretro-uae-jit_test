@@ -45,6 +45,7 @@
 #if defined(WANT_JIT) && defined(__aarch64__)
 #define JIT /* JIT compiler support (experimental AArch64 backend) */
 #define __LIBRETRO_JIT_ENABLE__ 1
+#define JITCALL /* AAPCS64: parameters are passed in x0, x1 */
 #define NATMEM_OFFSET natmem_offset
 #define CPU_arm64 1
 #define CPU_64_BIT 1
