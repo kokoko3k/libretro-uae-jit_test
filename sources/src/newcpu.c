@@ -5565,11 +5565,7 @@ void execute_normal(void)
 {
 	struct regstruct *r = &regs;
 	int blocklen;
-#ifdef __LIBRETRO_JIT_ENABLE__
-	struct cpu_history pc_hist[MAXRUN];
-#else
 	cpu_history pc_hist[MAXRUN];
-#endif
 	int total_cycles;
 
 	if (check_for_cache_miss ())
@@ -10385,4 +10381,3 @@ void dfc_nommu_put_long(uaecptr addr, uae_u32 v)
 		x_put_long(addr, v);
 	ismoves_nommu = false;
 }
-

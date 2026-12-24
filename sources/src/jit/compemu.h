@@ -86,6 +86,9 @@ struct cpu_history {
 	uae_u8  ilen;
 	uae_u16 snap[5];
 };
+#ifndef __cplusplus
+typedef struct cpu_history cpu_history; /* newcpu.c is C and uses the bare name */
+#endif
 
 /* Remember the instruction bytes before the interpreter executes the instruction
  * at h->location, and its length afterwards (pc_p is the PC after execution). */

@@ -87,7 +87,12 @@ typedef struct {
 #endif
 
 static struct uae_shmid_ds shmids[MAX_SHMID];
+#ifdef __LIBRETRO_JIT_ENABLE__
+extern uae_u8 *natmem_offset; /* defined in misc.c */
+uae_u8 *natmem_offset_end;
+#else
 uae_u8 *natmem_offset, *natmem_offset_end;
+#endif
 uae_u32 natmem_reserved_size;
 static uae_u8 *p96mem_offset;
 static int p96mem_size;
@@ -295,6 +300,28 @@ static void clear_shm (void)
 
 static int ortgmem_type[MAX_RTG_BOARDS];
 
+#ifdef __LIBRETRO_JIT_ENABLE__
+/* Give the native memory area back to the system. uae_vm_free() takes an int
+ * size, which is negative for the 2GB area: munmap() would fail with EINVAL
+ * and the next game could not get its native memory below 4GB. */
+static void natmem_release (void *addr, uae_u32 size)
+{
+#ifdef _WIN32
+	VirtualFree (addr, 0, MEM_RELEASE);
+#else
+	munmap (addr, (size_t) size);
+#endif
+}
+/* RetroArch unloads the core between two games: the reservation must not
+ * outlive the library, or the next game would not find room below 4GB. */
+static void __attribute__((destructor)) natmem_release_at_unload (void)
+{
+	if (natmem_reserved && natmem_reserved_size)
+		natmem_release (natmem_reserved, natmem_reserved_size);
+	natmem_reserved = NULL;
+}
+#endif
+
 bool preinit_shm (void)
 {
 	uae_u64 total64;
@@ -307,7 +334,11 @@ bool preinit_shm (void)
 	uae_u32 max_allowed_mman;
 
 	if (natmem_reserved && natmem_reserved_size)
+#ifdef __LIBRETRO_JIT_ENABLE__
+		natmem_release(natmem_reserved, natmem_reserved_size);
+#else
 		uae_vm_free(natmem_reserved, natmem_reserved_size);
+#endif
 	natmem_reserved = NULL;
 	natmem_offset = NULL;
 #if 0
@@ -428,10 +459,10 @@ bool preinit_shm (void)
 				break;
 		}
 		for (int i = 0; i < nheld; i++)
-			uae_vm_free(held[i], natmem_size);
+			natmem_release(held[i], natmem_size);
 		if (natmem_reserved &&
 			((uintptr_t) natmem_reserved >> 32) != ((uintptr_t) (natmem_reserved + natmem_size - 1) >> 32)) {
-			uae_vm_free(natmem_reserved, natmem_size);
+			natmem_release(natmem_reserved, natmem_size);
 			natmem_reserved = NULL;
 		}
 	}
