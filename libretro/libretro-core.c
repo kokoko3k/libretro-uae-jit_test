@@ -8757,6 +8757,10 @@ bool retro_load_game(const struct retro_game_info *info)
    if (!retro_create_config())
       return false;
 
+#ifdef JIT
+   /* (Re)reserve the native memory area the JIT needs, before the emulator starts */
+   preinit_shm();
+#endif
    /* Initialise emulation */
    umain(sizeof(uae_argv)/sizeof(*uae_argv), uae_argv);
 
