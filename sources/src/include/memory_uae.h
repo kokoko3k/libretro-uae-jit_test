@@ -173,7 +173,8 @@ extern uae_u32 REGPARAM3 dummy_wgeti (uaecptr addr) REGPARAM;
 #define bankindex(addr) (((uaecptr)(addr)) >> 16)
 
 #if defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)
-/* reached from generated code with 32-bit absolute addresses: allocated below 2GB (memory.c) */
+/* reached from generated code with 32-bit absolute addresses: allocated below 2GB
+ * (retrodep/jit/jit_lowmem_libretro.c) */
 extern addrbank **mem_banks;
 extern uae_u8 **baseaddr;
 #else

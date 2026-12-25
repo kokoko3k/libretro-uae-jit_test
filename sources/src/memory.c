@@ -150,9 +150,7 @@ static bool bogomem_aliasing;
 /* The address space setting used during the last reset.  */
 static bool last_address_space_24;
 
-#if defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)
-addrbank **mem_banks;
-#else
+#if !(defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)) /* these two are defined in retrodep/jit/jit_lowmem_libretro.c */
 addrbank *mem_banks[MEMORY_BANKS];
 #endif
 
@@ -162,47 +160,7 @@ addrbank *mem_banks[MEMORY_BANKS];
    same value as mem_banks, for those banks that have baseaddr==0. In that
    case, bit 0 is set (the memory access routines will take care of it).  */
 
-#if defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__)
-uae_u8 **baseaddr;
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
-/* JIT generated code reaches these tables through 32-bit absolute addresses,
- * which is impossible for static data of a position independent shared
- * object. Allocate them below 2GB before anything uses them. */
-static void *alloc_below_2gb(size_t size)
-{
-	/* top of the first 2GB; the area from 16MB up is used by the Amiga memory */
-	uintptr_t hint;
-	for (hint = 0x7ff00000; hint > 0x70000000; hint -= 0x00100000) {
-#ifdef _WIN32
-		void *p = VirtualAlloc((void *) hint, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-		if (p)
-			return p;
-#else
-		void *p = mmap((void *) hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (p == (void *) hint)
-			return p;
-		if (p != MAP_FAILED)
-			munmap(p, size);
-#endif
-	}
-	return NULL;
-}
-
-static void __attribute__((constructor)) alloc_low_bank_tables(void)
-{
-	mem_banks = (addrbank **) alloc_below_2gb(MEMORY_BANKS * sizeof(addrbank *));
-	baseaddr = (uae_u8 **) alloc_below_2gb(MEMORY_BANKS * sizeof(uae_u8 *));
-	if (!mem_banks || !baseaddr) {
-		write_log("JIT: can't allocate bank tables below 2GB\n");
-		abort();
-	}
-}
-#else
+#if !(defined(__LIBRETRO_JIT_ENABLE__) && defined(__x86_64__))
 uae_u8 *baseaddr[MEMORY_BANKS];
 #endif
 

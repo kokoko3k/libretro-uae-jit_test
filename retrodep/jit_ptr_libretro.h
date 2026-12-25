@@ -6,7 +6,7 @@
  * The JIT of the original code keeps host addresses in 32 bits. A libretro core
  * is a shared library loaded by the frontend: its data and the memory it maps
  * can be above 4GB, so on 64-bit hosts the pointers used as memory operands
- * must keep their full width. Included by sources/src/jit/compemu.h and
+ * must keep their full width. Included by retrodep/jit/compemu.h and
  * compemu_codegen.h (JIT builds only).
  */
 #include "sysdeps.h"

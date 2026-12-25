@@ -47,11 +47,7 @@ static char endstr[1000];
 static char lines[100000];
 static int comp_index=0;
 
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-static int cond_codes_x86[]={-1,-1,7,6,3,2,5,4,1,0,9,8,13,12,15,14};
-#else
 static int cond_codes_x86[]={-1,-1,7,6,3,2,5,4,-1,-1,9,8,13,12,15,14};
-#endif
 
 static void comprintf(const char* format, ...)
 {
@@ -783,15 +779,8 @@ genmovemel (uae_u16 opcode)
 		  "\t\t\tadd_l_ri(tmp,4);\n");
 	break;
     case sz_word:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: the loaded word is sign extended on this path too */
-	comprintf("\t\t\treadword(tmp,i,scratchie);\n"
-		  "\t\t\tsign_extend_16_rr(i,i);\n"
-		  "\t\t\tadd_l_ri(tmp,2);\n");
-#else
 	comprintf("\t\t\treadword(tmp,i,scratchie);\n"
 		  "\t\t\tadd_l_ri(tmp,2);\n");
-#endif
 	break;
     default: abort();
     }
@@ -821,13 +810,6 @@ genmovemle (uae_u16 opcode)
        on her, but unfortunately, gfx mem isn't "real" mem, and thus that
        act of cleverness means that movmle must pay attention to special_mem,
        or Genetic Species is a rather boring-looking game ;-) */
-#ifdef GEN_A64_EXTRA
-    /* AArch64 only: with -(An) and An in the register list the stored value of
-       An is the one it had before the instruction: use the slow path */
-    if (table68k[opcode].dmode == Apdi)
-	comprintf("\tif (1 && !special_mem && !(mask & (1 << (7 - dstreg)))) {\n");
-    else
-#endif
     comprintf("\tif (1 && !special_mem) {\n");
     comprintf("\tget_n_addr(srca,native,scratchie);\n");
 
@@ -895,43 +877,16 @@ genmovemle (uae_u16 opcode)
 	}
     }
     else {  /* Pre-decrement */
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: An in the register list stores its value from before the instruction */
-	comprintf("\tint orig=scratchie++;\n"
-		  "\tmov_l_rr(orig,8+dstreg);\n");
-#endif
 	comprintf("\tfor (i=0;i<16;i++) {\n"
 		  "\t\tif ((mask>>i)&1) {\n");
 	switch(table68k[opcode].size) {
 	 case sz_long:
-#ifdef GEN_A64_EXTRA
-	    comprintf("\t\t\tsub_l_ri(srca,4);\n"
-		      "\t\t\tif (15-i == 8+dstreg) {\n"
-		      "\t\t\t\tint t2=scratchie++;\n"
-		      "\t\t\t\tmov_l_rr(t2,orig);\n"
-		      "\t\t\t\tsub_l_ri(t2,4);\n"
-		      "\t\t\t\twritelong(srca,t2,scratchie);\n"
-		      "\t\t\t} else\n"
-		      "\t\t\t\twritelong(srca,15-i,scratchie);\n");
-#else
 	    comprintf("\t\t\tsub_l_ri(srca,4);\n"
 		      "\t\t\twritelong(srca,15-i,scratchie);\n");
-#endif
 	    break;
 	 case sz_word:
-#ifdef GEN_A64_EXTRA
-	    comprintf("\t\t\tsub_l_ri(srca,2);\n"
-		      "\t\t\tif (15-i == 8+dstreg) {\n"
-		      "\t\t\t\tint t2=scratchie++;\n"
-		      "\t\t\t\tmov_l_rr(t2,orig);\n"
-		      "\t\t\t\tsub_l_ri(t2,2);\n"
-		      "\t\t\t\twriteword(srca,t2,scratchie);\n"
-		      "\t\t\t} else\n"
-		      "\t\t\t\twriteword(srca,15-i,scratchie);\n");
-#else
 	    comprintf("\t\t\tsub_l_ri(srca,2);\n"
 		      "\t\t\twriteword(srca,15-i,scratchie);\n");
-#endif
 	    break;
 	 default: abort();
 	}
@@ -1362,78 +1317,6 @@ source_is_imm1_8 (struct instr *i)
     return i->stype == 3;
 }
 
-#ifdef GEN_X86_EXTRA
-/* x86 only (see gen_x86_extra.sh): the V flag of ASL.  Before the shift: vv = V (the top count+1 bits of the
-   operand are not all equal; for a count of the operand size or more: the operand is not zero).  After the
-   shift the host flags give N, Z and C; the four are put together and loaded with popf (x86_bcd_flags). */
-static void x86_asl_vpre(int immediate, int bits)
-{
-    const char *zxt = bits == 8 ? "zero_extend_8_rr(vb,vb);" : bits == 16 ? "zero_extend_16_rr(vb,vb);" : "";
-    const char *sxt = bits == 8 ? "sign_extend_8_rr(va,va);" : bits == 16 ? "sign_extend_16_rr(va,va);" : "";
-    comprintf("\tint vv=scratchie++;\n\tint va=scratchie++;\n\tint vb=scratchie++;\n\tint vx=scratchie++;\n");
-    if (!immediate)
-	comprintf("\tint vn=scratchie++;\n\tint vk=scratchie++;\n\tint xo=scratchie++;\n"
-		  "\tmov_l_rr(xo,FLAGX);\n\tmov_l_rr(vn,cnt);\n\tand_l_ri(vn,63);\n");
-    comprintf("\tmov_l_ri(vv,0);\n\tif (needed_flags & FLAG_V) {\n");
-    if (immediate) {
-	comprintf("\t mov_l_rr(vb,data);\n\t %s\n", zxt);
-	comprintf("\t if (srcreg>=%d) {\n\t  test_l_rr(vb,vb);\n\t  setcc(vv,5);\n\t } else {\n"
-		  "\t  uae_u32 mask=(uae_u32)((((uae_u64)1<<(srcreg+1))-1)<<(%d-1-srcreg));\n"
-		  "\t  and_l_ri(vb,mask);\n\t  test_l_rr(vb,vb);\n\t  setcc(vv,5);\n"
-		  "\t  cmp_l_ri(vb,mask);\n\t  setcc(va,5);\n\t  and_l(vv,va);\n\t }\n", bits, bits);
-    } else {
-	comprintf("\t mov_l_rr(va,data);\n\t %s\n", sxt);
-	comprintf("\t mov_l_rr(vx,va);\n\t shra_l_ri(vx,31);\n\t xor_l(vx,va);\n"
-		  "\t mov_l_ri(vk,%d);\n\t sub_l(vk,vn);\n"
-		  "\t mov_l_ri(vb,0);\n\t test_l_rr(vk,vk);\n\t cmov_l_rr(vk,vb,8);\n"
-		  "\t shrl_l_rr(vx,vk);\n\t test_l_rr(vx,vx);\n\t setcc(vv,5);\n", bits - 1);
-	comprintf("\t mov_l_rr(vb,data);\n\t %s\n\t test_l_rr(vb,vb);\n\t setcc(va,5);\n"
-		  "\t cmp_l_ri(vn,%d);\n\t cmov_l_rr(vv,va,13);\n", zxt, bits);
-    }
-    comprintf("\t}\n");
-}
-
-static void x86_asl_vfix(void)
-{
-    comprintf("\tif (needed_flags & FLAG_V) {\n"
-	      "\t make_flags_live();\n\t setcc(va,8);\n\t setcc(vb,5);\n\t setcc(vx,2);\n"
-	      "\t zero_extend_8_rr(va,va);\n\t shll_l_ri(va,15);\n"
-	      "\t zero_extend_8_rr(vb,vb);\n\t shll_l_ri(vb,8);\n\t or_l(va,vb);\n"
-	      "\t zero_extend_8_rr(vx,vx);\n\t shll_l_ri(vx,10);\n\t or_l(va,vx);\n"
-	      "\t zero_extend_8_rr(vv,vv);\n\t shll_l_ri(vv,9);\n\t or_l(va,vv);\n"
-	      "\t x86_bcd_flags(va,vb,vx,vv);\n\t live_flags();\n\t}\n");
-}
-
-/* Shifts and rotates by a count in a register: a count of 0 (modulo 64) clears C (and V) and leaves X alone, which
-   the generic code does not do.  Before the shift: vn = count modulo 64, xo = X.  After it the host flags give
-   N, Z and C; C is cleared when vn is 0 and N, Z, C, V are loaded again as an EFLAGS image (x86_bcd_flags).
-   ASL has its own declarations (x86_asl_vpre). */
-static void x86_shift_xpre(void)
-{
-    comprintf("\tint xo=scratchie++;\n\tint vn=scratchie++;\n\tint va=scratchie++;\n\tint vb=scratchie++;\n"
-	      "\tint vx=scratchie++;\n\tint vk=scratchie++;\n\tint vv=scratchie++;\n"
-	      "\tmov_l_rr(xo,FLAGX);\n\tmov_l_rr(vn,cnt);\n\tand_l_ri(vn,63);\n\tmov_l_ri(vv,0);\n");
-}
-
-static void x86_cnt0_fix(void)
-{
-    comprintf("\tif (needed_flags & FLAG_CZNV) {\n"
-	      "\t make_flags_live();\n\t setcc(va,8);\n\t setcc(vb,5);\n\t setcc(vx,2);\n"
-	      "\t test_l_rr(vn,vn);\n\t setcc(vk,5);\n\t and_l(vx,vk);\n"
-	      "\t zero_extend_8_rr(va,va);\n\t shll_l_ri(va,15);\n"
-	      "\t zero_extend_8_rr(vb,vb);\n\t shll_l_ri(vb,8);\n\t or_l(va,vb);\n"
-	      "\t zero_extend_8_rr(vx,vx);\n\t shll_l_ri(vx,10);\n\t or_l(va,vx);\n"
-	      "\t zero_extend_8_rr(vv,vv);\n\t shll_l_ri(vv,9);\n\t or_l(va,vv);\n"
-	      "\t x86_bcd_flags(va,vb,vx,vk);\n\t live_flags();\n\t}\n");
-}
-
-/* ASR, LSL, LSR and ASL: after duplicate_carry, keep the old X when the count is 0 */
-static void x86_shift_xfix(void)
-{
-    comprintf("\tmov_l_rr(vk,FLAGX);\n\ttest_l_rr(vn,vn);\n\tcmov_l_rr(vk,xo,4);\n\tmov_l_rr(FLAGX,vk);\n");
-}
-#endif
-
 static int  /* returns zero for success, non-zero for failure */
 gen_opcode (unsigned long int opcode)
 {
@@ -1528,48 +1411,10 @@ gen_opcode (unsigned long int opcode)
 	isaddx;
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-#ifdef GEN_A64_EXTRA
-	if (curi->smode==Dreg)
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int s2=scratchie++; mov_l_rr(s2,src); src=s2; }\n");
-#endif
 	genflags (flag_subx, curi->size, "", "src", "dst");
 	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
 	break;
      case i_SBCD:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
-	isaddx;
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
-	start_brace();
-	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
-	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
-	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
-		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
-		  "\tzero_extend_8_rr(in1,dst);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
-		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
-		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
-		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
-		  "\tmov_b_rr(dst,out);\n"
-		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 1);
-	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
-	isaddx;
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tmake_flags_live();\n");   /* Z is only cleared */
-	start_brace();
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint t4=scratchie++;\n");
-	comprintf("\tbcd_rr(dst,src,t1,t2,t3,t4,%d);\n",1);
-	comprintf("\tlive_flags();\n");
-	duplicate_carry();
-	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
-	break;
-#endif
 	failure;
 	/* I don't think so! */
 	break;
@@ -1602,40 +1447,6 @@ gen_opcode (unsigned long int opcode)
 	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
 	break;
      case i_ABCD:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
-	isaddx;
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
-	start_brace();
-	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
-	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
-	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
-		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
-		  "\tzero_extend_8_rr(in1,dst);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
-		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
-		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
-		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
-		  "\tmov_b_rr(dst,out);\n"
-		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 0);
-	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
-	isaddx;
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tmake_flags_live();\n");   /* Z is only cleared */
-	start_brace();
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint t4=scratchie++;\n");
-	comprintf("\tbcd_rr(dst,src,t1,t2,t3,t4,%d);\n",0);
-	comprintf("\tlive_flags();\n");
-	duplicate_carry();
-	genastore ("dst", curi->dmode, "dstreg", curi->size, "dst");
-	break;
-#endif
 	failure;
 	/* No BCD maths for me.... */
 	break;
@@ -1657,37 +1468,6 @@ gen_opcode (unsigned long int opcode)
 	break;
 
      case i_NBCD:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the arithmetic in a C function, the flags built from its result */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	comprintf("\tmake_flags_live();\n");   /* the host flags are the 68k flags: Z is only cleared */
-	start_brace();
-	/* only 12 scratch registers exist (S1..S12): zo, xv and in2 reuse t2/t3 */
-	comprintf("\tint in1=scratchie++;\n\tint out=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint zo=t2;\n\tint xv=t3;\n\tint in2=t2;\n");
-	comprintf("\tsetcc(zo,4);\n"                                   /* old Z */
-		  "\tmov_l_rr(xv,FLAGX);\n\tshrl_l_ri(xv,8);\n\tand_l_ri(xv,1);\n"
-		  "\tzero_extend_8_rr(in1,src);\n\tzero_extend_8_rr(t1,src);\n\tshll_l_ri(t1,8);\n\tor_l(in1,t1);\n"
-		  "\tshll_l_ri(zo,16);\n\tor_l(in1,zo);\n\tshll_l_ri(xv,17);\n\tor_l(in1,xv);\n"
-		  "\tmov_l_ri(in2,%d);\n\tx86_bcd_call(out,in1,in2);\n"
-		  "\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n\tduplicate_carry();\n"
-		  "\tmov_b_rr(src,out);\n"
-		  "\tforget_about(in1);\n\tforget_about(out);\n\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n", 2);
-	genastore ("src", curi->smode, "srcreg", curi->size, "src");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	comprintf("\tmake_flags_live();\n");
-	start_brace();
-	comprintf("\tint dst=scratchie++;\n\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint t4=scratchie++;\n");
-	comprintf("\tmov_l_rr(dst,src);\n");
-	comprintf("\tbcd_rr(dst,dst,t1,t2,t3,t4,2);\n");
-	comprintf("\tlive_flags();\n");
-	duplicate_carry();
-	genastore ("dst", curi->smode, "srcreg", curi->size, "src");
-	break;
-#endif
 	failure;
 	/* Nope! */
 	break;
@@ -1809,50 +1589,10 @@ gen_opcode (unsigned long int opcode)
 	/* The next two are coded a little unconventional, but they are doing
 	 * weird things... */
      case i_MVPRM:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_a64_extra.sh): MOVEP Dn,(d16,An) */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
-	start_brace();
-	{
-	    int nb = curi->size == sz_long ? 4 : 2, i;
-	    comprintf("\tint t=scratchie++;\n\tint a2=scratchie++;\n");
-	    for (i = 0; i < nb; i++) {
-		int sh = (nb - 1 - i) * 8;
-		comprintf("\tmov_l_rr(t,src);\n");
-		if (sh)
-		    comprintf("\tshrl_l_ri(t,%d);\n", sh);
-		comprintf("\tlea_l_brr(a2,dsta,%d);\n\twritebyte(a2,t,scratchie);\n", i * 2);
-	    }
-	}
-	break;
-#endif
 	isjump;
 	failure;
 	break;
      case i_MVPMR:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86: MOVEP (d16,An),Dn */
-	genamode (curi->smode, "srcreg", curi->size, "src", 0, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 2, 0);
-	start_brace();
-	{
-	    int nb = curi->size == sz_long ? 4 : 2, i;
-	    comprintf("\tint res=scratchie++;\n\tint t=scratchie++;\n\tint a2=scratchie++;\n");
-	    for (i = 0; i < nb; i++) {
-		int sh = (nb - 1 - i) * 8;
-		comprintf("\tlea_l_brr(a2,srca,%d);\n\treadbyte(a2,%s,scratchie);\n\tzero_extend_8_rr(%s,%s);\n", i * 2, i == 0 ? "res" : "t", i == 0 ? "res" : "t", i == 0 ? "res" : "t");
-		if (i == 0) {
-		    if (sh) comprintf("\tshll_l_ri(res,%d);\n", sh);
-		} else {
-		    if (sh) comprintf("\tshll_l_ri(t,%d);\n", sh);
-		    comprintf("\tor_l(res,t);\n");
-		}
-	    }
-	}
-	genastore ("res", curi->dmode, "dstreg", curi->size, "dst");
-	break;
-#endif
 	isjump;
 	failure;
 	break;
@@ -1892,15 +1632,6 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_MV2SR:
-#ifdef GEN_A64_EXTRA
-	if (curi->size == sz_byte) {
-	    /* MOVE to CCR (AArch64 only, see gen_a64_extra.sh); MOVE to SR stays with the interpreter */
-	    genamode (curi->smode, "srcreg", sz_word, "src", 1, 0);
-	    comprintf("\tmove_to_ccr(src);\n");
-	    comprintf("\tlive_flags();\n");
-	    break;
-	}
-#endif
 	isjump;
 	failure;
 	break;
@@ -1995,23 +1726,6 @@ gen_opcode (unsigned long int opcode)
 	isjump;
 	break;
      case i_LINK:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: also correct for LINK A7 */
-	genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "offs", 1, 0);
-	start_brace();
-	comprintf("\tint v=scratchie++;\n"
-		  "\tint v2=scratchie++;\n"
-		  "\tsub_l_ri(15,4);\n"
-		  "\tif (srcreg==7) mov_l_rr(v,15); else mov_l_rr(v,src);\n"
-		  "\twritelong_clobber(15,v,scratchie);\n"
-		  "\tmov_l_rr(v2,15);\n");
-	if (curi->size==sz_word)
-	    comprintf("\tsign_extend_16_rr(offs,offs);\n");
-	genastore ("v2", curi->smode, "srcreg", sz_long, "src");
-	comprintf("\tadd_l(15,offs);\n");
-	break;
-#endif
 	genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "offs", 1, 0);
 	comprintf("\tsub_l_ri(15,4);\n"
@@ -2023,17 +1737,6 @@ gen_opcode (unsigned long int opcode)
 	genastore ("src", curi->smode, "srcreg", sz_long, "src");
 	break;
      case i_UNLK:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only: also correct for UNLK A7 */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	start_brace();
-	comprintf("\tint tmp=scratchie++;\n"
-		  "\tif (src!=15) mov_l_rr(15,src);\n"
-		  "\treadlong(15,tmp,scratchie);\n"
-		  "\tadd_l_ri(15,4);\n");
-	genastore ("tmp", curi->smode, "srcreg", curi->size, "src");
-	break;
-#endif
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
 	comprintf("\tmov_l_rr(15,src);\n"
 		  "\treadlong(15,src,scratchie);\n"
@@ -2053,17 +1756,6 @@ gen_opcode (unsigned long int opcode)
 	isjump;
 	break;
      case i_TRAPV:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86: V set leaves the block through the interpreter (exception 7) */
-	start_brace();
-	comprintf("\tint val=scratchie++;\n\tmake_flags_live();\n\tsetcc(val,1);\n");
-#ifdef GEN_X86_EXTRA
-	comprintf("\tx86_trap_exit(opcode,val,m68k_pc_offset_thisinst);\n");
-#else
-	comprintf("\ta64_div_zero_exit(opcode,val,m68k_pc_offset_thisinst,8);\n");
-#endif
-	break;
-#endif
 	isjump;
 	failure;
 	break;
@@ -2098,10 +1790,8 @@ gen_opcode (unsigned long int opcode)
 	gen_update_next_handler();
 	break;
      case i_BSR:
-#ifndef GEN_A64_EXTRA
 	if (curi->size==sz_long)
 	    failure;
-#endif
 	is_const_jump;
 	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
 	comprintf("\tand_l_ri(src,~1);\n");
@@ -2115,7 +1805,7 @@ gen_opcode (unsigned long int opcode)
 	comprintf("\tm68k_pc_offset=0;\n");
 	comprintf("\tadd_l(PC_P,src);\n");
 
-	comprintf("\tcomp_pc_p=JIT_PC_PTR(get_const(PC_P));\n");
+	comprintf("\tcomp_pc_p=(uae_u8*)VALUE_TO_PTR(get_const(PC_P));\n");
 	break;
      case i_Bcc:
 	comprintf("\tuae_u32 v1,v2;\n");
@@ -2152,16 +1842,11 @@ gen_opcode (unsigned long int opcode)
 	switch(curi->cc) {
 	 case 0:  /* Unconditional jump */
 	    comprintf("\tmov_l_rr(PC_P,src);\n");
-	    comprintf("\tcomp_pc_p=JIT_PC_PTR(get_const(PC_P));\n");
+	    comprintf("\tcomp_pc_p=(uae_u8*)VALUE_TO_PTR(get_const(PC_P));\n");
 	    break;
 	 case 1: break; /* This is silly! */
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
-#else
-	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
-	 case 9:
-#endif
 
 	 case 2:
 	 case 3:
@@ -2243,13 +1928,8 @@ gen_opcode (unsigned long int opcode)
 		      "\tregister_branch(v1,v2,3);\n");
 	    break;
 
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
-#else
-	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
-	 case 9:
-#endif
 
 	 case 2:
 	 case 3:
@@ -2299,13 +1979,8 @@ gen_opcode (unsigned long int opcode)
 	    /* Unconditional not-set */
 	    comprintf("\tmov_l_ri(val,1);\n");
 	    break;
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	 case 8: failure; break;  /* Work out details! FIXME */
 	 case 9: failure; break;  /* Not critical, though! */
-#else
-	 case 8:   /* AArch64 and x86 extra: VC/VS are the native V flag (see gen_*_extra.sh) */
-	 case 9:
-#endif
 
 	 case 2:
 	 case 3:
@@ -2329,39 +2004,12 @@ gen_opcode (unsigned long int opcode)
 	genastore ("val", curi->smode, "srcreg", curi->size, "src");
 	break;
      case i_DIVU:
-     case i_DIVS:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): inline division, a zero divisor
-	   leaves the block through the interpreter (exception 5) */
-	genamode (curi->smode, "srcreg", sz_word, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
-	if (curi->smode==Dreg)   /* the dividend lives in a fixed host register: work on a copy of the divisor */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int s2=scratchie++; mov_l_rr(s2,src); src=s2; }\n");
-	comprintf("\tx86_div_zero_exit(opcode,src,m68k_pc_offset_thisinst);\n");
-	comprintf("\tdont_care_flags();\n");
-	start_brace();
-	comprintf("\tint t=scratchie++;\n\tint u=scratchie++;\n\tint v=scratchie++;\n");
-	comprintf("\t%s(dst,src,t,u,v);\n", curi->mnemo == i_DIVU ? "x86_divu_w" : "x86_divs_w");
-	comprintf("\tlive_flags();\n");
-	genastore ("dst", curi->dmode, "dstreg", sz_long, "dst");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): inline division, a zero divisor
-	   leaves the block through the interpreter (exception 5) */
-	genamode (curi->smode, "srcreg", sz_word, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
-	comprintf("\ta64_div_zero_exit(opcode,src,m68k_pc_offset_thisinst,16);\n");
-	comprintf("\tdont_care_flags();\n");
-	start_brace();
-	comprintf("\tint tmp=scratchie++;\n");
-	comprintf("\t%s(dst,src,tmp);\n", curi->mnemo == i_DIVU ? "divu_w_rrr" : "divs_w_rrr");
-	comprintf("\tlive_flags();\n");
-	genastore ("dst", curi->dmode, "dstreg", sz_long, "dst");
-#else
 	isjump;
 	failure;
-#endif
+	break;
+     case i_DIVS:
+	isjump;
+	failure;
 	break;
      case i_MULU:
 	comprintf("\tdont_care_flags();\n");
@@ -2388,97 +2036,11 @@ gen_opcode (unsigned long int opcode)
 	genastore ("dst", curi->dmode, "dstreg", sz_long, "dst");
 	break;
      case i_CHK:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): out of bounds leaves the block through the interpreter */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	start_brace();
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n");
-	comprintf("\tx86_chk_exit(opcode,dst,src,t1,t2,m68k_pc_offset_thisinst,%d);\n", curi->size == sz_long ? 32 : 16);
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): out of bounds leaves the block through the interpreter */
-	genamode (curi->smode, "srcreg", curi->size, "src", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\ta64_chk_exit(opcode,dst,src,m68k_pc_offset_thisinst,%d);\n", curi->size == sz_long ? 32 : 16);
-	break;
-#endif
 	isjump;
 	failure;
 	break;
 
      case i_CHK2:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): CHK2/CMP2.  Z = (Rn == lo || Rn == hi), C = (Rn < lo || Rn > hi), N and V are
-	   kept; out of bounds with the CHK2 bit leaves the block through the interpreter (exception 6).  Only 12 scratch
-	   registers exist: lo, hi, a2 and the temporaries are reused. */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
-	start_brace();
-	comprintf("\tint lo=scratchie++;\n\tint hi=scratchie++;\n\tint a2=scratchie++;\n"
-		  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n"
-		  "\tint t4=scratchie++;\n\tint t5=scratchie++;\n\tint rg=(extra>>12)&15;\n");
-	switch (curi->size) {
-	 case sz_byte:
-	    comprintf("\treadbyte(dsta,lo,scratchie);\n\tsign_extend_8_rr(lo,lo);\n"
-		      "\tlea_l_brr(a2,dsta,1);\n\treadbyte(a2,hi,scratchie);\n\tsign_extend_8_rr(hi,hi);\n");
-	    comprintf("\tif (extra&0x8000) mov_l_rr(t1,rg); else sign_extend_8_rr(t1,rg);\n");
-	    break;
-	 case sz_word:
-	    comprintf("\treadword(dsta,lo,scratchie);\n\tsign_extend_16_rr(lo,lo);\n"
-		      "\tlea_l_brr(a2,dsta,2);\n\treadword(a2,hi,scratchie);\n\tsign_extend_16_rr(hi,hi);\n");
-	    comprintf("\tif (extra&0x8000) mov_l_rr(t1,rg); else sign_extend_16_rr(t1,rg);\n");
-	    break;
-	 default:
-	    comprintf("\treadlong(dsta,lo,scratchie);\n"
-		      "\tlea_l_brr(a2,dsta,4);\n\treadlong(a2,hi,scratchie);\n");
-	    comprintf("\tmov_l_rr(t1,rg);\n");
-	    break;
-	}
-	/* N and V of the host flags, then the two compares, each followed by its setcc (x86 condition codes) */
-	comprintf("\tmake_flags_live();\n\tsetcc(t2,8);\n\tsetcc(t3,0);\n"
-		  "\tcmp_l(t1,lo);\n\tsetcc(t4,5);\n\tsetcc(t5,12);\n"
-		  "\tcmp_l(t1,hi);\n\tsetcc(a2,5);\n\tsetcc(lo,15);\n");
-	/* pack: bit 15 N, bit 10 C, bit 9 V, bit 8 "Z is clear" for x86_bcd_flags */
-	comprintf("\tzero_extend_8_rr(t2,t2);\n\tshll_l_ri(t2,15);\n"
-		  "\tzero_extend_8_rr(t3,t3);\n\tshll_l_ri(t3,9);\n\tor_l(t2,t3);\n"
-		  "\tzero_extend_8_rr(t4,t4);\n\tzero_extend_8_rr(a2,a2);\n\tand_l(t4,a2);\n\tshll_l_ri(t4,8);\n\tor_l(t2,t4);\n"
-		  "\tzero_extend_8_rr(t5,t5);\n\tzero_extend_8_rr(lo,lo);\n\tor_l(t5,lo);\n\tshll_l_ri(t5,10);\n\tor_l(t2,t5);\n"
-		  "\tx86_bcd_flags(t2,t1,t3,t4);\n\tlive_flags();\n");
-	comprintf("\tif (extra&0x800) x86_chk2_exit(opcode,m68k_pc_offset_thisinst);\n");
-	comprintf("\tforget_about(lo);\n\tforget_about(hi);\n\tforget_about(a2);\n\tforget_about(t1);\n"
-		  "\tforget_about(t2);\n\tforget_about(t3);\n\tforget_about(t4);\n\tforget_about(t5);\n");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): CHK2 out of bounds leaves the block through the interpreter */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 0, 0);
-	start_brace();
-	comprintf("\tint lo=scratchie++;\n\tint hi=scratchie++;\n\tint a2=scratchie++;\n"
-		  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint rg=(extra>>12)&15;\n");
-	switch (curi->size) {
-	 case sz_byte:
-	    comprintf("\treadbyte(dsta,lo,scratchie);\n\tsign_extend_8_rr(lo,lo);\n"
-		      "\tlea_l_brr(a2,dsta,1);\n\treadbyte(a2,hi,scratchie);\n\tsign_extend_8_rr(hi,hi);\n");
-	    comprintf("\tint mode=(extra&0x8000)?0:1;\n");
-	    break;
-	 case sz_word:
-	    comprintf("\treadword(dsta,lo,scratchie);\n\tsign_extend_16_rr(lo,lo);\n"
-		      "\tlea_l_brr(a2,dsta,2);\n\treadword(a2,hi,scratchie);\n\tsign_extend_16_rr(hi,hi);\n");
-	    comprintf("\tint mode=(extra&0x8000)?0:2;\n");
-	    break;
-	 default:
-	    comprintf("\treadlong(dsta,lo,scratchie);\n"
-		      "\tlea_l_brr(a2,dsta,4);\n\treadlong(a2,hi,scratchie);\n");
-	    comprintf("\tint mode=0;\n");
-	    break;
-	}
-	comprintf("\tmake_flags_live();\n\tchk2_rr(rg,lo,hi,t1,t2,mode);\n\tlive_flags();\n");
-	comprintf("\tif (extra&0x800) a64_div_zero_exit(opcode,t2,m68k_pc_offset_thisinst,8);\n");
-	break;
-#endif
 	isjump;
 	failure;
 	break;
@@ -2486,31 +2048,20 @@ gen_opcode (unsigned long int opcode)
      case i_ASR:
 	mayfail;
 	if (curi->smode==Dreg) {
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	    comprintf("if ((uae_u32)srcreg==(uae_u32)dstreg) {\n"
 		"  FAIL(1);\n"
 		"  return 0;\n"
 		"} \n");
 	    start_brace();
-#else
-	    start_brace();
-#endif
 	}
 	comprintf("\tdont_care_flags();\n");
 
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
 	if (curi->smode!=immi) {
 	    if (!noflags) {
 		uses_cmov;
 		start_brace();
-#ifdef GEN_X86_EXTRA
-		x86_shift_xpre();
-#endif
 		comprintf("\tint highmask;\n"
 			  "\tint width;\n"
 			  "\tint cdata=scratchie++;\n"
@@ -2581,18 +2132,7 @@ gen_opcode (unsigned long int opcode)
 		comprintf("\t bt_l_ri(cdata,0);\n"); /* Set C */
 		comprintf("\t live_flags();\n");
 		comprintf("\t end_needflags();\n");
-#ifdef GEN_A64_EXTRA
-		comprintf("\t clear_carry_cnt0(cnt);\n");   /* a count of 0 clears C */
-		comprintf("\t duplicate_carry_cnt(cnt);\n");  /* a count of 0 leaves X alone */
-#else
-#ifdef GEN_X86_EXTRA
-		x86_cnt0_fix();
-#endif
 		comprintf("\t duplicate_carry();\n");
-#ifdef GEN_X86_EXTRA
-		x86_shift_xfix();
-#endif
-#endif
 		comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
 		genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	    }
@@ -2673,66 +2213,26 @@ gen_opcode (unsigned long int opcode)
 	break;
 
      case i_ASL:
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): the flags, V included, are made by the shift itself */
-	comprintf("\tdont_care_flags();\n");
-	if (curi->smode != immi)
-	    genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-	start_brace();
-	if (curi->smode == Dreg)   /* the count may be the data register itself: use a copy */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n");
-	{
-	    int bits = curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32;
-	    if (curi->smode == immi)
-		comprintf("\tasl_ri(data,srcreg,t1,t2,%d);\n", bits);
-	    else
-		comprintf("\tasl_rr(data,cnt,t1,t2,%d);\n", bits);
-	}
-	comprintf("\tlive_flags();\n");
-	if (curi->smode != immi)
-	    comprintf("\tduplicate_carry_cnt(cnt);\n");   /* a count of 0 leaves X alone */
-	else
-	    comprintf("\tduplicate_carry();\n");
-	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
-	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
-	break;
-#endif
 	mayfail;
 	if (curi->smode==Dreg) {
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	    comprintf("if ((uae_u32)srcreg==(uae_u32)dstreg) {\n"
 		"  FAIL(1);\n"
 		"  return 0;\n"
 		"} \n");
 	    start_brace();
-#else
-	    start_brace();
-#endif
 	}
 	comprintf("\tdont_care_flags();\n");
 	/* Except for the handling of the V flag, this is identical to
 	   LSL. The handling of V is, uhm, unpleasant, so if it's needed,
 	   let the normal emulation handle it. Shoulders of giants kinda
 	   thing ;-) */
-#ifndef GEN_X86_EXTRA
 	comprintf("if (needed_flags & FLAG_V) {\n"
 		  "  FAIL(1);\n"
 		  "  return 0;\n"
 		  "} \n");
-#endif
 
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
-#ifdef GEN_X86_EXTRA
-	if (!noflags)
-	    x86_asl_vpre(curi->smode==immi, curi->size==sz_byte?8:curi->size==sz_word?16:32);
-#endif
 	if (curi->smode!=immi) {
 	    if (!noflags) {
 		uses_cmov;
@@ -2793,13 +2293,7 @@ gen_opcode (unsigned long int opcode)
 		}
 		comprintf("\t live_flags();\n");
 		comprintf("\t end_needflags();\n");
-#ifdef GEN_X86_EXTRA
-		x86_cnt0_fix();
-#endif
 		comprintf("\t duplicate_carry();\n");
-#ifdef GEN_X86_EXTRA
-		x86_shift_xfix();
-#endif
 		comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
 		genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	    }
@@ -2857,9 +2351,6 @@ gen_opcode (unsigned long int opcode)
 		comprintf("\t bt_l_ri(tmp,bp);\n"); /* Set C */
 		comprintf("\t live_flags();\n");
 		comprintf("\t end_needflags();\n");
-#ifdef GEN_X86_EXTRA
-		x86_asl_vfix();
-#endif
 		comprintf("\t duplicate_carry();\n");
 		comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
 	    }
@@ -2870,31 +2361,20 @@ gen_opcode (unsigned long int opcode)
      case i_LSR:
 	mayfail;
 	if (curi->smode==Dreg) {
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	    comprintf("if ((uae_u32)srcreg==(uae_u32)dstreg) {\n"
 		"  FAIL(1);\n"
 		"  return 0;\n"
 		"} \n");
 	    start_brace();
-#else
-	    start_brace();
-#endif
 	}
 	comprintf("\tdont_care_flags();\n");
 
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
 	if (curi->smode!=immi) {
 	    if (!noflags) {
 		uses_cmov;
 		start_brace();
-#ifdef GEN_X86_EXTRA
-		x86_shift_xpre();
-#endif
 		comprintf("\tint highmask;\n"
 			  "\tint cdata=scratchie++;\n"
 			  "\tint tmpcnt=scratchie++;\n");
@@ -2948,17 +2428,7 @@ gen_opcode (unsigned long int opcode)
 		comprintf("\t bt_l_ri(cdata,0);\n"); /* Set C */
 		comprintf("\t live_flags();\n");
 		comprintf("\t end_needflags();\n");
-#ifdef GEN_A64_EXTRA
-		comprintf("\t duplicate_carry_cnt(cnt);\n");  /* a count of 0 leaves X alone */
-#else
-#ifdef GEN_X86_EXTRA
-		x86_cnt0_fix();
-#endif
 		comprintf("\t duplicate_carry();\n");
-#ifdef GEN_X86_EXTRA
-		x86_shift_xfix();
-#endif
-#endif
 		comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
 		genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	    }
@@ -3028,17 +2498,10 @@ gen_opcode (unsigned long int opcode)
 
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
 	if (curi->smode!=immi) {
 	    if (!noflags) {
 		uses_cmov;
 		start_brace();
-#ifdef GEN_X86_EXTRA
-		x86_shift_xpre();
-#endif
 		comprintf("\tint highmask;\n"
 			  "\tint cdata=scratchie++;\n"
 			  "\tint tmpcnt=scratchie++;\n");
@@ -3094,17 +2557,7 @@ gen_opcode (unsigned long int opcode)
 		}
 		comprintf("\t live_flags();\n");
 		comprintf("\t end_needflags();\n");
-#ifdef GEN_A64_EXTRA
-		comprintf("\t duplicate_carry_cnt(cnt);\n");  /* a count of 0 leaves X alone */
-#else
-#ifdef GEN_X86_EXTRA
-		x86_cnt0_fix();
-#endif
 		comprintf("\t duplicate_carry();\n");
-#ifdef GEN_X86_EXTRA
-		x86_shift_xfix();
-#endif
-#endif
 		comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
 		genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	    }
@@ -3172,28 +2625,16 @@ gen_opcode (unsigned long int opcode)
      case i_ROL:
 	mayfail;
 	if (curi->smode==Dreg) {
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	    comprintf("if ((uae_u32)srcreg==(uae_u32)dstreg) {\n"
 		"  FAIL(1);\n"
 		"  return 0;\n"
 		"} \n");
 	    start_brace();
-#else
-	    start_brace();
-#endif
 	}
 	comprintf("\tdont_care_flags();\n");
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
 	start_brace ();
-#ifdef GEN_X86_EXTRA
-	if (curi->smode!=immi && !noflags)
-	    x86_shift_xpre();
-#endif
 
 	switch(curi->size) {
 	 case sz_long: comprintf("\t rol_l_rr(data,cnt);\n"); break;
@@ -3212,14 +2653,6 @@ gen_opcode (unsigned long int opcode)
 	    comprintf("\t bt_l_ri(data,0x00);\n"); /* Set C */
 	    comprintf("\t live_flags();\n");
 	    comprintf("\t end_needflags();\n");
-#ifdef GEN_X86_EXTRA
-	    if (curi->smode!=immi)
-		x86_cnt0_fix();
-#endif
-#ifdef GEN_A64_EXTRA
-	    if (curi->smode!=immi)
-		comprintf("\t clear_carry_cnt0(cnt);\n");   /* a count of 0 clears C */
-#endif
 	}
 	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	break;
@@ -3227,28 +2660,16 @@ gen_opcode (unsigned long int opcode)
      case i_ROR:
 	mayfail;
 	if (curi->smode==Dreg) {
-#if !defined(GEN_A64_EXTRA) && !defined(GEN_X86_EXTRA)
 	    comprintf("if ((uae_u32)srcreg==(uae_u32)dstreg) {\n"
 		"  FAIL(1);\n"
 		"  return 0;\n"
 		"} \n");
 	    start_brace();
-#else
-	    start_brace();
-#endif
 	}
 	comprintf("\tdont_care_flags();\n");
 	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
 	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	if (curi->smode==Dreg)   /* AArch64 and x86: count in the data register, work on a copy of the count */
-	    comprintf("\tif ((uae_u32)srcreg==(uae_u32)dstreg) { int c2=scratchie++; mov_l_rr(c2,cnt); cnt=c2; }\n");
-#endif
 	start_brace ();
-#ifdef GEN_X86_EXTRA
-	if (curi->smode!=immi && !noflags)
-	    x86_shift_xpre();
-#endif
 
 	switch(curi->size) {
 	 case sz_long: comprintf("\t ror_l_rr(data,cnt);\n"); break;
@@ -3271,134 +2692,40 @@ gen_opcode (unsigned long int opcode)
 	    }
 	    comprintf("\t live_flags();\n");
 	    comprintf("\t end_needflags();\n");
-#ifdef GEN_X86_EXTRA
-	    if (curi->smode!=immi)
-		x86_cnt0_fix();
-#endif
-#ifdef GEN_A64_EXTRA
-	    if (curi->smode!=immi)
-		comprintf("\t clear_carry_cnt0(cnt);\n");   /* a count of 0 clears C */
-#endif
 	}
 	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
 	break;
 
      case i_ROXL:
-     case i_ROXR:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): data register, immediate count (rcl/rcr) */
-	if ((curi->smode != immi && curi->smode != Dreg) || curi->dmode != Dreg) {
-	    failure;
-	    break;
-	}
-	comprintf("\tdont_care_flags();\n");
-	genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-	start_brace();
-	if (curi->smode == Dreg) {
-	    /* count in a register: a copy in ECX, reduced modulo (size+1) before X goes into C */
-	    comprintf("\tint c2=scratchie++;\n\tint c3=scratchie++;\n\tmov_l_rr(c2,cnt);\n\tx86_rox_cnt(c2,c3,%d);\n",
-		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) + 1);
-	}
-	comprintf("\trestore_carry();\n");   /* X into C */
-	comprintf("\tint t=scratchie++;\n");
-	if (curi->smode == Dreg)
-	    comprintf("\tx86_rox_rr(data,c2,c3,t,%d);\n",
-		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
-	else
-	    comprintf("\tx86_rox_ri(data,srcreg,t,%d);\n",
-		      (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0));
-	comprintf("\tlive_flags();\n");
-	comprintf("\tduplicate_carry();\n");
-	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
-	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): a rotation of the (size+1) bit number X:data */
-	comprintf("\tdont_care_flags();\n");
-	comprintf("\trestore_carry();\n");   /* X into C */
-	if (curi->smode != immi)
-	    genamode (curi->smode, "srcreg", curi->size, "cnt", 1, 0);
-	genamode (curi->dmode, "dstreg", curi->size, "data", 1, 0);
-	start_brace();
-	{
-	    int mode = (curi->size == sz_byte ? 8 : curi->size == sz_word ? 16 : 32) | (curi->mnemo == i_ROXL ? 0x100 : 0);
-	    if (curi->smode == immi)
-		comprintf("\trox_ri(data,srcreg,%d);\n", mode);
-	    else
-		comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\trox_rr(data,cnt,t1,t2,%d);\n", mode);
-	}
-	comprintf("\tlive_flags();\n");
-	comprintf("\tduplicate_carry();\n");
-	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
-	genastore ("data", curi->dmode, "dstreg", curi->size, "data");
-#else
 	failure;
-#endif
+	break;
+     case i_ROXR:
+	failure;
 	break;
      case i_ASRW:
-     case i_ASLW:
-     case i_LSRW:
-     case i_LSLW:
-     case i_ROLW:
-     case i_RORW:
-     case i_ROXLW:
-     case i_ROXRW:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the shifts of a word in memory, by 1.  ASL is the host
-	   shl (its OF is the 68k V for a count of 1); the others set N,Z with test and C with bt;
-	   ROX goes through the host carry (restore_carry) */
-	genamode (curi->smode, "srcreg", sz_word, "data", 1, 0);
-	comprintf("\tdont_care_flags();\n");
-	start_brace();
-	comprintf("\tint tmp=scratchie++;\n\tmov_l_rr(tmp,data);\n");
-	if (curi->mnemo == i_ROXLW || curi->mnemo == i_ROXRW) {
-	    comprintf("\trestore_carry();\n");
-	    comprintf("\tint t=scratchie++;\n\tx86_rox_ri(data,1,t,%d);\n", 16 | (curi->mnemo == i_ROXLW ? 0x100 : 0));
-	    comprintf("\tlive_flags();\n\tduplicate_carry();\n");
-	} else if (curi->mnemo == i_ASLW) {
-	    comprintf("\tstart_needflags();\n\tshll_w_ri(data,1);\n\tlive_flags();\n\tend_needflags();\n\tduplicate_carry();\n");
-	} else {
-	    const char *op = curi->mnemo == i_LSLW ? "shll_w_ri" : curi->mnemo == i_LSRW ? "shrl_w_ri" :
-			     curi->mnemo == i_ASRW ? "shra_w_ri" : curi->mnemo == i_ROLW ? "rol_w_ri" : "ror_w_ri";
-	    /* the carry: the bit shifted out (of the old value for a shift, of the new one for a rotation) */
-	    const char *src = (curi->mnemo == i_ROLW || curi->mnemo == i_RORW) ? "data" : "tmp";
-	    int bit = curi->mnemo == i_LSLW ? 15 : curi->mnemo == i_ROLW ? 0 : curi->mnemo == i_RORW ? 15 : 0;
-	    comprintf("\t%s(data,1);\n", op);
-	    comprintf("\tstart_needflags();\n\tif (needed_flags & FLAG_ZNV)\n\t  test_w_rr(data,data);\n");
-	    comprintf("\tbt_l_ri(%s,%d);\n\tlive_flags();\n\tend_needflags();\n", src, bit);
-	    if (curi->mnemo != i_ROLW && curi->mnemo != i_RORW)   /* a rotation does not touch X */
-		comprintf("\tduplicate_carry();\n");
-	}
-	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
-	genastore ("data", curi->smode, "srcreg", sz_word, "data");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): the shifts of a word in memory, by 1 */
-	genamode (curi->smode, "srcreg", sz_word, "data", 1, 0);
-	comprintf("\tdont_care_flags();\n");
-	if (curi->mnemo == i_ROXLW || curi->mnemo == i_ROXRW) {
-	    comprintf("\trestore_carry();\n");
-	    comprintf("\trox_ri(data,1,%d);\n", 16 | (curi->mnemo == i_ROXLW ? 0x100 : 0));
-	} else if (curi->mnemo == i_ASLW) {
-	    start_brace();
-	    comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tasl_ri(data,1,t1,t2,16);\n");
-	} else {
-	    comprintf("\tshift1_w(data,%d);\n",
-		      curi->mnemo == i_LSLW ? 0 : curi->mnemo == i_LSRW ? 1 : curi->mnemo == i_ASRW ? 2 : curi->mnemo == i_ROLW ? 3 : 4);
-	}
-	comprintf("\tlive_flags();\n");
-	if (curi->mnemo != i_ROLW && curi->mnemo != i_RORW)   /* a rotation does not touch X */
-	    comprintf("\tduplicate_carry();\n");
-	comprintf("if (!(needed_flags & FLAG_CZNV)) dont_care_flags();\n");
-	genastore ("data", curi->smode, "srcreg", sz_word, "data");
-	break;
-#else
 	failure;
 	break;
-#endif
+     case i_ASLW:
+	failure;
+	break;
+     case i_LSRW:
+	failure;
+	break;
+     case i_LSLW:
+	failure;
+	break;
+     case i_ROLW:
+	failure;
+	break;
+     case i_RORW:
+	failure;
+	break;
+     case i_ROXLW:
+	failure;
+	break;
+     case i_ROXRW:
+	failure;
+	break;
      case i_MOVEC2:
 	isjump;
 	failure;
@@ -3408,58 +2735,9 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_CAS:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_a64_extra.sh): not atomic, as the rest of the emulation.
-	   The memory is written back (with its old value when the compare fails). */
-	comprintf("\tuae_u16 ext=%s;\n",gen_nextiword());
-	comprintf("\tint ru=(ext>>6)&7;\n\tint rc=ext&7;\n");
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	start_brace();
-	comprintf("\tint nv=scratchie++;\n\tstart_needflags();\n");
-	switch (curi->size) {
-	 case sz_byte: comprintf("\tcmp_b(dst,rc);\n"); break;
-	 case sz_word: comprintf("\tcmp_w(dst,rc);\n"); break;
-	 default: comprintf("\tcmp_l(dst,rc);\n"); break;
-	}
-	comprintf("\tlive_flags();\n\tend_needflags();\n\tmake_flags_live();\n"
-		  "\tmov_l_rr(nv,dst);\n\tcmov_l_rr(nv,ru,4);\n");
-	genastore ("nv", curi->dmode, "dstreg", curi->size, "dst");
-	switch (curi->size) {
-	 case sz_byte: comprintf("\tmov_b_rr(rc,dst);\n"); break;
-	 case sz_word: comprintf("\tmov_w_rr(rc,dst);\n"); break;
-	 default: comprintf("\tmov_l_rr(rc,dst);\n"); break;
-	}
-	break;
-#endif
 	failure;
 	break;
      case i_CAS2:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_a64_extra.sh): not atomic; the memory is rewritten with its old
-	   values when the compare fails.  The flags are the ones of the compare that decides. */
-	comprintf("\tuae_u32 extra=%s;\n",gen_nextilong());
-	comprintf("\tint rn1=(extra>>28)&15;\n\tint rn2=(extra>>12)&15;\n"
-		  "\tint dc1=(extra>>16)&7;\n\tint dc2=extra&7;\n"
-		  "\tint du1=(extra>>22)&7;\n\tint du2=(extra>>6)&7;\n");
-	start_brace();
-	comprintf("\tint d1=scratchie++;\n\tint d2=scratchie++;\n\tint tx=scratchie++;\n\tint ty=scratchie++;\n"
-		  "\tint n1=scratchie++;\n\tint n2=scratchie++;\n");
-	{
-	    const char *sz = curi->size == sz_word ? "w" : "l";
-	    comprintf("\tread%s(rn1,d1,scratchie);\n\tread%s(rn2,d2,scratchie);\n",
-		      curi->size == sz_word ? "word" : "long", curi->size == sz_word ? "word" : "long");
-	    comprintf("\tstart_needflags();\n\tcmp_%s(d1,dc1);\n\tlive_flags();\n\tend_needflags();\n\tmake_flags_live();\n", sz);
-	    comprintf("\tmov_l_rr(tx,d1);\n\tcmov_l_rr(tx,d2,4);\n\tmov_l_rr(ty,dc1);\n\tcmov_l_rr(ty,dc2,4);\n");
-	    comprintf("\tstart_needflags();\n\tcmp_%s(tx,ty);\n\tlive_flags();\n\tend_needflags();\n\tmake_flags_live();\n", sz);
-	    comprintf("\tmov_l_rr(n1,d1);\n\tcmov_l_rr(n1,du1,4);\n\tmov_l_rr(n2,d2);\n\tcmov_l_rr(n2,du2,4);\n");
-	    comprintf("\twrite%s(rn1,n1,scratchie);\n\twrite%s(rn2,n2,scratchie);\n",
-		      curi->size == sz_word ? "word" : "long", curi->size == sz_word ? "word" : "long");
-	    /* the interpreter puts the old memory values into Du2 and Du1 (not Dc), when the compare fails */
-	    comprintf("\tmov_l_rr(n2,du2);\n\tmov_%s_rr(n2,d2);\n\tcmov_l_rr(du2,n2,5);\n", sz);
-	    comprintf("\tmov_l_rr(n1,du1);\n\tmov_%s_rr(n1,d1);\n\tcmov_l_rr(du1,n1,5);\n", sz);
-	}
-	break;
-#endif
 	failure;
 	break;
      case i_MOVES:		/* ignore DFC and SFC because we have no MMU */
@@ -3479,102 +2757,14 @@ gen_opcode (unsigned long int opcode)
 	failure;
 	break;
      case i_TRAPcc:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_*_extra.sh): when the condition holds, the block is left
-	   through the interpreter, which takes exception 7 */
-	if (curi->smode==imm1) comprintf("\tm68k_pc_offset+=2;\n");
-	else if (curi->smode==imm2) comprintf("\tm68k_pc_offset+=4;\n");
-	if (curi->cc==1)
-	    break;
-	start_brace();
-	comprintf("\tint val=scratchie++;\n");
-	if (curi->cc==0)
-	    comprintf("\tmov_l_ri(val,0);\n");
-	else
-	    comprintf("\tmake_flags_live();\n\tsetcc(val,%d);\n",cond_codes_x86[curi->cc]^1);
-#ifdef GEN_X86_EXTRA
-	comprintf("\tx86_trap_exit(opcode,val,m68k_pc_offset_thisinst);\n");
-#else
-	comprintf("\ta64_div_zero_exit(opcode,val,m68k_pc_offset_thisinst,8);\n");
-#endif
-	break;
-#endif
 	isjump;
 	failure;
 	break;
      case i_DIVL:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the 32 bit dividend with the host divide, the 64 bit dividend Dr:Dq with a
-	   C function (x86_div64_calc, as the interpreter); a zero divisor leaves through the interpreter (exception 5) */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	comprintf("\tint r2=(extra>>12)&7;\n"
-		  "\tint r3=(extra&7);\n");
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tif (extra&0x400) {\n"
-		  "\t x86_trap_exit(opcode,dst,m68k_pc_offset_thisinst);\n"
-		  "\t make_flags_live();\n"
-		  "\t int zo=scratchie++;\n\t int in1=scratchie++;\n\t int out=scratchie++;\n"
-		  "\t int t1=scratchie++;\n\t int t2=scratchie++;\n\t int t3=scratchie++;\n"
-		  "\t setcc(zo,4);\n\t zero_extend_8_rr(zo,zo);\n\t shll_l_ri(zo,8);\n"
-		  "\t mov_l_ri(in1,((extra>>11)&1)|(r2<<1)|(r3<<4));\n\t or_l(in1,zo);\n"
-		  "\t x86_div64_call(out,in1,dst);\n\t x86_bcd_flags(out,t1,t2,t3);\n\t live_flags();\n"
-		  "\t forget_about(zo);\n\t forget_about(in1);\n\t forget_about(out);\n"
-		  "\t forget_about(t1);\n\t forget_about(t2);\n\t forget_about(t3);\n"
-		  "\t} else {\n"
-		  "\t x86_divl_exit(opcode,dst,m68k_pc_offset_thisinst,(extra>>11)&1,r2);\n"
-		  "\t dont_care_flags();\n"
-		  "\t int t1=scratchie++;\n\t int t2=scratchie++;\n"
-		  "\t x86_divl32(r2,r3!=r2?r3:-1,dst,t1,t2,(extra>>11)&1);\n"
-		  "\t live_flags();\n"
-		  "\t}\n");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	comprintf("\tint r2=(extra>>12)&7;\n"
-		  "\tint r3=(extra&7);\n");
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\ta64_div_zero_exit(opcode,dst,m68k_pc_offset_thisinst,32);\n");
-	comprintf("\tmake_flags_live();\n");   /* Z is kept when the quotient overflows */
-	start_brace();
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n");
-	comprintf("\tdivl_rr(r2,r3!=r2?r3:-1,dst,t1,t2,((extra>>11)&1)|((extra>>9)&2));\n");
-	comprintf("\tlive_flags();\n");
-	break;
-#endif
 	isjump;
 	failure;
 	break;
      case i_MULL:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): the product in EDX:EAX, then the 68k flags */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	comprintf("\tint r2=(extra>>12)&7;\n"
-		  "\tint r3=(extra&7);\n");
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tdont_care_flags();\n");
-	start_brace();
-	comprintf("\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint hi=scratchie++;\n");
-	/* the high word goes to Dh only when it is wanted and not the same register as Dl */
-	comprintf("\tmov_l_rr(hi,dst);\n"
-		  "\tif (extra&0x0800) imul_64_32(r2,hi); else mul_64_32(r2,hi);\n"
-		  "\tx86_mull_flags(r2,hi,t1,t2,t3,((extra>>10)&1)|((extra>>10)&2));\n"
-		  "\tlive_flags();\n"
-		  "\tif ((extra&0x0400) && r3!=r2) mov_l_rr(r3,hi);\n");
-	break;
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh) */
-	comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	comprintf("\tint r2=(extra>>12)&7;\n"
-		  "\tint r3=(extra&7);\n");
-	genamode (curi->dmode, "dstreg", curi->size, "dst", 1, 0);
-	comprintf("\tdont_care_flags();\n");
-	comprintf("\tmull_rr(r2,dst,((extra&0x400) && r3!=r2) ? r3 : -1,((extra>>11)&1)|((extra>>9)&2));\n");
-	comprintf("\tlive_flags();\n");
-	break;
-#endif
 	if (!noflags) {
 	    failure;
 	    break;
@@ -3609,137 +2799,15 @@ gen_opcode (unsigned long int opcode)
      case i_BFFFO:
      case i_BFSET:
      case i_BFINS:
-#ifdef GEN_X86_EXTRA
-	/* x86 only (see gen_x86_extra.sh): a C function does the work (x86_bf_calc, as the interpreter); the block
-	   passes it the instruction and the address and rebuilds N and Z.  All forms, data register or memory. */
-	{
-	    int kind = curi->mnemo == i_BFTST ? 0 : curi->mnemo == i_BFEXTU ? 1 : curi->mnemo == i_BFEXTS ? 2 :
-		       curi->mnemo == i_BFFFO ? 3 : curi->mnemo == i_BFCHG ? 4 : curi->mnemo == i_BFCLR ? 5 :
-		       curi->mnemo == i_BFSET ? 6 : 7;
-	    comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-	    if (curi->dmode==Dreg)
-		genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
-	    else
-		genamode (curi->dmode, "dstreg", sz_long, "dst", 0, 0);
-	    start_brace();
-	    comprintf("\tint in1=scratchie++;\n\tint in2=scratchie++;\n\tint out=scratchie++;\n"
-		      "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n");
-	    if (curi->dmode==Dreg)
-		comprintf("\tmov_l_ri(in1,%d|((uae_u32)extra<<3)|((uae_u32)dstreg<<19));\n\tmov_l_ri(in2,0);\n", kind);
-	    else
-		comprintf("\tmov_l_ri(in1,%d|((uae_u32)extra<<3)|(1<<22));\n\tmov_l_rr(in2,dsta);\n", kind);
-	    comprintf("\tx86_bf_call(out,in1,in2);\n\tx86_bcd_flags(out,t1,t2,t3);\n\tlive_flags();\n"
-		      "\tforget_about(in1);\n\tforget_about(in2);\n\tforget_about(out);\n"
-		      "\tforget_about(t1);\n\tforget_about(t2);\n\tforget_about(t3);\n");
-	    break;
-	}
-#endif
-#ifdef GEN_A64_EXTRA
-	/* AArch64 only (see gen_a64_extra.sh): a data register, or memory with an immediate offset and
-	   width; the register offset/width forms in memory run in the interpreter */
-	{
-	    int kind = curi->mnemo == i_BFTST ? 0 : curi->mnemo == i_BFEXTU ? 1 : curi->mnemo == i_BFEXTS ? 2 :
-		       curi->mnemo == i_BFFFO ? 3 : curi->mnemo == i_BFCHG ? 4 : curi->mnemo == i_BFCLR ? 5 :
-		       curi->mnemo == i_BFSET ? 6 : 7;
-	    mayfail;
-	    if (curi->dmode==Dreg) {
-		comprintf("\tuae_u16 extra=%s;\n",gen_nextiword());
-		genamode (curi->dmode, "dstreg", sz_long, "dst", 1, 0);
-		start_brace();
-		comprintf("\tint o=scratchie++;\n\tint w=scratchie++;\n"
-			  "\tint t1=scratchie++;\n\tint t2=scratchie++;\n\tint t3=scratchie++;\n\tint t4=scratchie++;\n"
-			  "\tint dd=%s;\n", (kind>=1 && kind<=3) || kind==7 ? "(extra>>12)&7" : "-1");
-		comprintf("\tif (extra&0x800) o=(extra>>6)&7; else mov_l_ri(o,(extra>>6)&0x1f);\n"
-			  "\tif (extra&0x20) w=extra&7; else mov_l_ri(w,extra&0x1f);\n");
-		comprintf("\tdont_care_flags();\n\tbf_reg(%d,dst,o,w,dd,t1,t2,t3,t4);\n\tlive_flags();\n", kind);
-	    }
-	    else {
-		comprintf("\tuae_u16 extra=comp_get_iword(m68k_pc_offset);\n"
-			  "\tif (extra&0x820) { FAIL(1); return 0; }\n"
-			  "\tm68k_pc_offset+=2;\n");
-		genamode (curi->dmode, "dstreg", sz_long, "dst", 0, 0);
-		start_brace();
-		comprintf("\tdont_care_flags();\n\ta64_bf_mem(%d,extra,dsta,scratchie);\n", kind);
-	    }
-	    break;
-	}
-#endif
 	failure;
 	break;
      case i_PACK:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_*_extra.sh): generic midfuncs only */
-	comprintf("\tuae_u16 adj=%s;\n",gen_nextiword());
-	if (curi->smode==Dreg) {
-	    genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);
-	    start_brace();
-	    comprintf("\tint v=scratchie++;\n\tmov_l_rr(v,src);\n");
-	}
-	else {
-	    genamode (curi->smode, "srcreg", sz_byte, "srcl", 1, 0);
-	    genamode (curi->smode, "srcreg", sz_byte, "srch", 1, 0);
-	    start_brace();
-	    comprintf("\tint v=scratchie++;\n\tzero_extend_8_rr(v,srcl);\n"
-		      "\tint h=scratchie++;\n\tzero_extend_8_rr(h,srch);\n"
-		      "\tshll_l_ri(h,8);\n\tor_l(v,h);\n");
-	}
-	comprintf("\tint r=scratchie++;\n\tadd_l_ri(v,adj);\n"
-		  "\tmov_l_rr(r,v);\n\tshrl_l_ri(r,4);\n\tand_l_ri(r,0xf0);\n"
-		  "\tand_l_ri(v,0xf);\n\tor_l(r,v);\n");
-	genamode (curi->dmode, "dstreg", sz_byte, "dst", 2, 0);
-	genastore ("r", curi->dmode, "dstreg", sz_byte, "dst");
-	break;
-#endif
 	failure;
 	break;
      case i_UNPK:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 (see gen_*_extra.sh): generic midfuncs only */
-	comprintf("\tuae_u16 adj=%s;\n",gen_nextiword());
-	if (curi->smode==Dreg) {
-	    genamode (curi->smode, "srcreg", sz_long, "src", 1, 0);
-	    start_brace();
-	    comprintf("\tint v=scratchie++;\n\tmov_l_rr(v,src);\n");
-	}
-	else {
-	    genamode (curi->smode, "srcreg", sz_byte, "src", 1, 0);
-	    start_brace();
-	    comprintf("\tint v=scratchie++;\n\tzero_extend_8_rr(v,src);\n");
-	}
-	comprintf("\tint r=scratchie++;\n"
-		  "\tmov_l_rr(r,v);\n\tshll_l_ri(r,4);\n\tand_l_ri(r,0xf00);\n"
-		  "\tand_l_ri(v,0xf);\n\tor_l(r,v);\n\tadd_l_ri(r,adj);\n");
-	if (curi->dmode==Dreg) {
-	    genamode (curi->dmode, "dstreg", sz_word, "dst", 2, 0);
-	    genastore ("r", curi->dmode, "dstreg", sz_word, "dst");
-	}
-	else {
-	    comprintf("\tint hi=scratchie++;\n\tmov_l_rr(hi,r);\n\tshrl_l_ri(hi,8);\n");
-	    genamode (curi->dmode, "dstreg", sz_byte, "dstl", 2, 0);
-	    genastore ("r", curi->dmode, "dstreg", sz_byte, "dstl");
-	    genamode (curi->dmode, "dstreg", sz_byte, "dsth", 2, 0);
-	    genastore ("hi", curi->dmode, "dstreg", sz_byte, "dsth");
-	}
-	break;
-#endif
 	failure;
 	break;
      case i_TAS:
-#if defined(GEN_A64_EXTRA) || defined(GEN_X86_EXTRA)
-	/* AArch64 and x86 extra (see gen_*_extra.sh): not atomic, as the rest of the emulation */
-	comprintf("\tdont_care_flags();\n");
-	genamode (curi->smode, "srcreg", sz_byte, "src", 1, 0);
-	start_brace();
-	comprintf("\tint tmp=scratchie++;\n"
-		  "\tmov_l_rr(tmp,src);\n"
-		  "\tor_l_ri(tmp,0x80);\n"
-		  "\tstart_needflags();\n"
-		  "\ttest_b_rr(src,src);\n"
-		  "\tlive_flags();\n"
-		  "\tend_needflags();\n");
-	genastore ("tmp", curi->smode, "srcreg", sz_byte, "src");
-	break;
-#endif
 	failure;
 	break;
      case i_FPP:

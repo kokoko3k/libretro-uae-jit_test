@@ -1,7 +1,7 @@
 /*
  *  jit_call_libretro.h
  *
- *  Call into the translated code. Included by sources/src/jit/compemu.h, after
+ *  Call into the translated code. Included by retrodep/jit/compemu.h, after
  *  sysdeps.h, so that sysdeps.h stays the original UAE file.
  *
  *  The generated code changes registers, flags and memory: tell the compiler,

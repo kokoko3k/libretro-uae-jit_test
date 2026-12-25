@@ -332,8 +332,8 @@ include Makefile.common
 # Optional JIT: make HAVE_JIT=1 (nothing of this is compiled otherwise)
 ifeq ($(HAVE_JIT),1)
    LDFLAGS  += -lm
-   CFLAGS   += -DJIT -DWANT_JIT -I./sources/src/jit -I./retrodep/jit -include ./retrodep/jit/jit_conf_libretro.h
-   SOURCES_C += $(EMU)/jit/compemu.c $(EMU)/jit/compstbl.c $(EMU)/jit/compemu_support.c $(EMU)/jit/compemu_fpp.c ./retrodep/jit/jit_glue_libretro.c
+   CFLAGS   += -DJIT -DWANT_JIT -I./retrodep/jit -I./sources/src/jit -include ./retrodep/jit/jit_conf_libretro.h
+   SOURCES_C += ./retrodep/jit/compemu.c $(EMU)/jit/compstbl.c ./retrodep/jit/compemu_support.c ./retrodep/jit/compemu_fpp.c ./retrodep/jit/jit_glue_libretro.c ./retrodep/jit/jit_lowmem_libretro.c
    ifeq ($(platform),win)
       CFLAGS   += -I./retrodep/jit/winshim
       SOURCES_C += ./retrodep/jit/jit_win_libretro.c

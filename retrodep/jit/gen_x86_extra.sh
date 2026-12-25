@@ -5,7 +5,7 @@
 # the normal gencomp does not produce are kept.
 # usage: gen_x86_extra.sh <repo root> <work dir>
 R=$1; W=$2; S=$R/sources/src
-INC="-I$R/libretro-common/include -I$R/retrodep -I$S -I$S/include -I$S/jit -I$R/retrodep/jit -I$R"
+INC="-I$R/libretro-common/include -I$R/retrodep -I$S -I$S/include -I$R/retrodep/jit -I$S/jit -I$R"
 mkdir -p $W/base $W/extra
 for v in base extra; do
   cp $S/table68k $W/$v/
@@ -14,7 +14,7 @@ for v in base extra; do
 void write_log(const char *f, ...) { }
 X
   gcc -O1 -w -DJIT -DWANT_JIT -D__LIBRETRO__ -DINLINE=inline $F $INC -include $R/retrodep/jit/jit_conf_libretro.h \
-      $S/jit/gencomp.c $W/wl.c $S/readcpu.c $S/missing.c $S/cpudefs.c -o $W/$v/gencomp || exit 1
+      $R/retrodep/jit/gencomp.c $W/wl.c $S/readcpu.c $S/missing.c $S/cpudefs.c -o $W/$v/gencomp || exit 1
   (cd $W/$v && ./gencomp >/dev/null 2>&1)
 done
 python3 - "$W" "$R/retrodep/jit/compemu_x86_extra.c" <<'X'

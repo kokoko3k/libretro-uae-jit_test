@@ -15,23 +15,7 @@
  * Updated to a unified interface (C) 2013 Sven Eden
  */
 
-#ifdef CPU_arm64
-#include "flags_arm.h"
-/* host pointers do not fit in a 32 bit uaecptr here */
-#undef VALUE_TO_PTR
-#define VALUE_TO_PTR(val) ((uintptr_t)(val))
-/* The JIT keeps native addresses as their low 32 bits; rebuild the full 64-bit
- * host pointer (guest memory is one block inside a single 4GB host window) */
-extern uae_u8 *natmem_offset;
-static inline uae_u8 *jit_full_ptr(uae_u32 v)
-{
-	return natmem_offset + (uae_u32)(v - (uae_u32)(uintptr_t)natmem_offset);
-}
-#define JIT_PC_PTR(v) jit_full_ptr(v)
-#else
 #include "flags_x86.h"
-#define JIT_PC_PTR(v) ((uae_u8*)VALUE_TO_PTR(v))
-#endif
 
 /** REMOVEME:
   * We have a unified type for pointer values
@@ -43,17 +27,10 @@ static inline uae_u8 *jit_full_ptr(uae_u32 v)
 typedef uae_u64 uintptr;
 #else
 typedef uae_u32 uintptr;
-typedef uae_s32 intptr;
 #endif
 #endif // 0
 
 #include "sysdeps.h"
-
-#ifndef UNUSED
-#define UNUSED(x) (void)(x)
-#endif
-#include "jit_ptr_libretro.h"
-#include "jit_call_libretro.h"
 
 /* Now that we do block chaining, and also have linked lists on each tag,
    TAGMASK can be much smaller and still do its job. Saves several megs
@@ -71,21 +48,9 @@ typedef struct {
   uae_u16* location;
   uae_u8  cycles;
   uae_u8  specmem;
-  uae_u8  ilen;
-  uae_u16 snap[5];
+  uae_u8  dummy2;
+  uae_u8  dummy3;
 } cpu_history;
-
-/* Bytes of an instruction as the interpreter saw it while recording a block
- * (the recorded run may overwrite instructions that follow in the same block). */
-static inline void jit_snap_begin(cpu_history *h)
-{
-	memcpy(h->snap, h->location, sizeof h->snap);
-}
-static inline void jit_snap_end(cpu_history *h, const void *pc_p_after)
-{
-	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
-	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
-}
 
 struct blockinfo_t;
 
@@ -177,11 +142,7 @@ int check_for_cache_miss (void);
 #define scaled_cycles(x) (currprefs.m68k_speed==-1?(((x)/SCALE)?(((x)/SCALE<MAXCYCLES?((x)/SCALE):MAXCYCLES)):1):(x))
 
 extern uae_u32 needed_flags;
-#ifdef CPU_64_BIT
-extern cacheline *cache_tags;
-#else
 extern cacheline cache_tags[];
-#endif
 extern uae_u8* comp_pc_p;
 extern uae_u8* pushall_call_handler;
 
@@ -323,13 +284,9 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
-#define MEMPTR   uintptr
-#define MEMPTRR  MEMPTR
-#define MEMPTRW  MEMPTR
-#define MEMPTRRW MEMPTR
-#define RR1 uae_u32
-#define RR2 uae_u32
-#define RR4 uae_u32
+#define MEMR uae_u32
+#define MEMW uae_u32
+#define MEMRW uae_u32
 
 #define FW   uae_u32
 #define FR   uae_u32
@@ -362,12 +319,12 @@ DECLARE(bts_l_ri(RW4 r, IMM i));
 DECLARE(bts_l_rr(RW4 r, R4 b));
 DECLARE(btr_l_ri(RW4 r, IMM i));
 DECLARE(btr_l_rr(RW4 r, R4 b));
-DECLARE(mov_l_rm(W4 d, MEMADDR s));
+DECLARE(mov_l_rm(W4 d, IMM s));
 DECLARE(call_r(R4 r));
-DECLARE(sub_l_mi(MEMADDR d, IMM s));
-DECLARE(mov_l_mi(MEMADDR d, IMM s));
-DECLARE(mov_w_mi(MEMADDR d, IMM s));
-DECLARE(mov_b_mi(MEMADDR d, IMM s));
+DECLARE(sub_l_mi(IMM d, IMM s));
+DECLARE(mov_l_mi(IMM d, IMM s));
+DECLARE(mov_w_mi(IMM d, IMM s));
+DECLARE(mov_b_mi(IMM d, IMM s));
 DECLARE(rol_b_ri(RW1 r, IMM i));
 DECLARE(rol_w_ri(RW2 r, IMM i));
 DECLARE(rol_l_ri(RW4 r, IMM i));
@@ -399,14 +356,14 @@ DECLARE(shra_l_ri(RW4 r, IMM i));
 DECLARE(shra_w_ri(RW2 r, IMM i));
 DECLARE(shra_b_ri(RW1 r, IMM i));
 DECLARE(setcc(W1 d, IMM cc));
-DECLARE(setcc_m(MEMADDR d, IMM cc));
+DECLARE(setcc_m(IMM d, IMM cc));
 DECLARE(cmov_b_rr(RW1 d, R1 s, IMM cc));
 DECLARE(cmov_w_rr(RW2 d, R2 s, IMM cc));
 DECLARE(cmov_l_rr(RW4 d, R4 s, IMM cc));
-DECLARE(cmov_l_rm(RW4 d, MEMADDR s, IMM cc));
+DECLARE(cmov_l_rm(RW4 d, IMM s, IMM cc));
 DECLARE(bsf_l_rr(W4 d, R4 s));
-DECLARE(pop_m(MEMADDR d));
-DECLARE(push_m(MEMADDR d));
+DECLARE(pop_m(IMM d));
+DECLARE(push_m(IMM d));
 DECLARE(pop_l(W4 d));
 DECLARE(push_l_i(IMM i));
 DECLARE(push_l(R4 s));
@@ -419,46 +376,15 @@ DECLARE(zero_extend_8_rr(W4 d, R1 s));
 DECLARE(imul_64_32(RW4 d, RW4 s));
 DECLARE(mul_64_32(RW4 d, RW4 s));
 DECLARE(imul_32_32(RW4 d, R4 s));
-#ifdef CPU_arm64
-DECLARE(shift1_w(RW4 d, IMM kind));
-DECLARE(duplicate_carry_cnt(RR4 cnt));
-DECLARE(clear_carry_cnt0(RR4 cnt));
-DECLARE(chk2_rr(R4 r, R4 lo, R4 hi, W4 t1, W4 t2, IMM mode));
-DECLARE(bf_reg(IMM kind, RW4 d, R4 o, R4 w, int dd, W4 t1, W4 t2, W4 t3, W4 t4));
-DECLARE(bf_flags(R4 res, R4 f));
-DECLARE(bf_ffo(RW4 dd, R4 f, IMM width, IMM offset));
-DECLARE(bcd_rr(RW1 d, R1 s, W4 t1, W4 t2, W4 t3, W4 t4, IMM mode));
-DECLARE(divl_rr(RW4 dq, int dr, R4 s, W4 t1, W4 t2, IMM mode));
-DECLARE(mull_rr(RW4 dl, R4 s, int dh, IMM mode));
-DECLARE(move_to_ccr(R4 s));
-DECLARE(asl_rr(RW4 d, R4 c, W4 t1, W4 t2, IMM bits));
-DECLARE(asl_ri(RW4 d, IMM n, W4 t1, W4 t2, IMM bits));
-DECLARE(rox_rr(RW4 d, R4 c, W4 t1, W4 t2, IMM mode));
-DECLARE(rox_ri(RW4 d, IMM n, IMM mode));
-DECLARE(divu_w_rrr(RW4 d, R4 s, W4 t));
-DECLARE(divs_w_rrr(RW4 d, R4 s, W4 t));
-extern void a64_div_zero_exit(uae_u32 opcode, int src, uae_u32 pc_off, int bits);
-extern void a64_chk_exit(uae_u32 opcode, int dst, int src, uae_u32 pc_off, int bits);
-#endif
 DECLARE(mov_b_rr(W1 d, R1 s));
 DECLARE(mov_w_rr(W2 d, R2 s));
-#ifdef CPU_arm64
-DECLARE(mov_l_rrm_indexed(W4 d,RR4 baser, RR4 index, IMM factor));
-DECLARE(mov_w_rrm_indexed(W2 d, RR4 baser, RR4 index, IMM factor));
-DECLARE(mov_b_rrm_indexed(W1 d, RR4 baser, RR4 index, IMM factor));
-DECLARE(mov_l_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR4 s));
-DECLARE(mov_w_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR2 s));
-DECLARE(mov_b_mrr_indexed(RR4 baser, RR4 index, IMM factor, RR1 s));
-DECLARE(mov_l_rm_indexed(W4 d, MEMADDR base, RR4 index, IMM factor));
-#else
 DECLARE(mov_l_rrm_indexed(W4 d, R4 baser, R4 index));
 DECLARE(mov_w_rrm_indexed(W2 d, R4 baser, R4 index));
 DECLARE(mov_b_rrm_indexed(W1 d, R4 baser, R4 index));
 DECLARE(mov_l_mrr_indexed(R4 baser, R4 index, R4 s));
 DECLARE(mov_w_mrr_indexed(R4 baser, R4 index, R2 s));
 DECLARE(mov_b_mrr_indexed(R4 baser, R4 index, R1 s));
-DECLARE(mov_l_rm_indexed(W4 d, MEMADDR base, R4 index));
-#endif
+DECLARE(mov_l_rm_indexed(W4 d, IMM base, R4 index));
 DECLARE(mov_l_rR(W4 d, R4 s, IMM offset));
 DECLARE(mov_w_rR(W2 d, R4 s, IMM offset));
 DECLARE(mov_b_rR(W1 d, R4 s, IMM offset));
@@ -479,17 +405,17 @@ DECLARE(mov_b_bRr(R4 d, R1 s, IMM offset));
 DECLARE(gen_bswap_32(RW4 r));
 DECLARE(gen_bswap_16(RW2 r));
 DECLARE(mov_l_rr(W4 d, R4 s));
-DECLARE(mov_l_mr(MEMADDR d, R4 s));
-DECLARE(mov_w_mr(MEMADDR d, R2 s));
-DECLARE(mov_w_rm(W2 d, MEMADDR s));
-DECLARE(mov_b_mr(MEMADDR d, R1 s));
-DECLARE(mov_b_rm(W1 d, MEMADDR s));
+DECLARE(mov_l_mr(IMM d, R4 s));
+DECLARE(mov_w_mr(IMM d, R2 s));
+DECLARE(mov_w_rm(W2 d, IMM s));
+DECLARE(mov_b_mr(IMM d, R1 s));
+DECLARE(mov_b_rm(W1 d, IMM s));
 DECLARE(mov_l_ri(W4 d, IMM s));
 DECLARE(mov_w_ri(W2 d, IMM s));
 DECLARE(mov_b_ri(W1 d, IMM s));
-DECLARE(add_l_mi(MEMADDR d, IMM s) );
-DECLARE(add_w_mi(MEMADDR d, IMM s) );
-DECLARE(add_b_mi(MEMADDR d, IMM s) );
+DECLARE(add_l_mi(IMM d, IMM s) );
+DECLARE(add_w_mi(IMM d, IMM s) );
+DECLARE(add_b_mi(IMM d, IMM s) );
 DECLARE(test_l_ri(R4 d, IMM i));
 DECLARE(test_l_rr(R4 d, R4 s));
 DECLARE(test_w_rr(R2 d, R2 s));
@@ -661,7 +587,7 @@ typedef struct blockinfo_t {
     struct blockinfo_t* next;
     struct blockinfo_t** prev_p;
 
-    uintptr min_pcp;
+    uae_u32 min_pcp;
     uae_u8 optlevel;
     uae_u8 needed_flags;
     uae_u8 status;
