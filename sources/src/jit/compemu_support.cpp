@@ -5044,23 +5044,6 @@ void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
 {
 	JST(5); jit_st_instr(blocklen);
 	if (cache_enabled && compiled_code && currprefs.cpu_model >= 68020) {
-		/* Self-modifying code inside a block: the block is recorded by
-		 * interpreting it, but translated from memory afterwards. If the
-		 * recorded run changed an instruction that comes later in the same
-		 * block (e.g. a temporary "BRA" patched in and restored again), the
-		 * translation would see the restored bytes instead of the ones that
-		 * were executed. Cut the block before such an instruction and drop
-		 * all compiled blocks, since an older one may hold stale code. */
-		for (int k = 0; k < blocklen; k++) {
-			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
-				flush_icache_hard(3);
-				if (k == 0)
-					return;
-				totcycles = totcycles / blocklen * k;
-				blocklen = k;
-				break;
-			}
-		}
 #else
 static void compile_block(cpu_history* pc_hist, int blocklen)
 {

@@ -1,8 +1,37 @@
 diff --git b/sources/src/jit/compemu.h a/sources/src/jit/compemu.h
-index 7a43b459..9948f410 100644
+index 8417c59c..9948f410 100644
 --- b/sources/src/jit/compemu.h
 +++ a/sources/src/jit/compemu.h
-@@ -468,9 +468,17 @@ void compemu_exc_make_frame(int format, int sr, int currpc, int nr, int tmp);
+@@ -80,11 +80,28 @@ struct cpu_history {
+ #ifdef UAE
+ 	uae_u8  specmem;
+ #endif
++	/* Bytes of the instruction as they were when the interpreter executed it
++	 * while recording the block (see compile_block: the recorded run may
++	 * overwrite instructions that follow in the same block). */
++	uae_u8  ilen;
++	uae_u16 snap[5];
+ };
+ #ifndef __cplusplus
+ typedef struct cpu_history cpu_history; /* newcpu.c is C and uses the bare name */
+ #endif
+ 
++/* Remember the instruction bytes before the interpreter executes the instruction
++ * at h->location, and its length afterwards (pc_p is the PC after execution). */
++static inline void jit_snap_begin(struct cpu_history *h)
++{
++	memcpy(h->snap, h->location, sizeof h->snap);
++}
++static inline void jit_snap_end(struct cpu_history *h, const void *pc_p_after)
++{
++	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
++	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
++}
++
+ union cacheline {
+ 	cpuop_func *handler;
+ 	struct blockinfo_t * bi;
+@@ -451,9 +468,17 @@ void compemu_exc_make_frame(int format, int sr, int currpc, int nr, int tmp);
  void compemu_bkpt(void);
  extern bool disasm_this_inst;
  
@@ -49,7 +78,7 @@ index f65a9498..841a82d0 100644
  struct blockinfo_t;
  
 diff --git b/sources/src/jit/compemu_support.cpp a/sources/src/jit/compemu_support.cpp
-index d4017a47..08e66e58 100644
+index e5e75c3d..08e66e58 100644
 --- b/sources/src/jit/compemu_support.cpp
 +++ a/sources/src/jit/compemu_support.cpp
 @@ -4034,6 +4034,41 @@ int check_for_cache_miss(void)
@@ -109,11 +138,19 @@ index d4017a47..08e66e58 100644
  	align_target(align_jumps);
  	popall_recompile_block=get_target();
  	raw_inc_sp(stack_space);
-@@ -5053,7 +5096,14 @@ void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
- 		 * all compiled blocks, since an older one may hold stale code. */
- 		for (int k = 0; k < blocklen; k++) {
- 			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
--				flush_icache_hard(3);
+@@ -5044,6 +5087,30 @@ void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
+ {
+ 	JST(5); jit_st_instr(blocklen);
+ 	if (cache_enabled && compiled_code && currprefs.cpu_model >= 68020) {
++		/* Self-modifying code inside a block: the block is recorded by
++		 * interpreting it, but translated from memory afterwards. If the
++		 * recorded run changed an instruction that comes later in the same
++		 * block (e.g. a temporary "BRA" patched in and restored again), the
++		 * translation would see the restored bytes instead of the ones that
++		 * were executed. Cut the block before such an instruction and drop
++		 * all compiled blocks, since an older one may hold stale code. */
++		for (int k = 0; k < blocklen; k++) {
++			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
 +				/* Blocks compiled earlier verify their own code bytes before running
 +				 * (JIT_SMC_CHECK), so only the block starting here needs dropping;
 +				 * a full flush would recompile everything over and over. */
@@ -122,10 +159,17 @@ index d4017a47..08e66e58 100644
 +					invalidate_block(sb);
 +					raise_in_cl_list(sb);
 +				}
- 				if (k == 0)
- 					return;
- 				totcycles = totcycles / blocklen * k;
-@@ -5187,6 +5237,17 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
++				if (k == 0)
++					return;
++				totcycles = totcycles / blocklen * k;
++				blocklen = k;
++				break;
++			}
++		}
+ #else
+ static void compile_block(cpu_history* pc_hist, int blocklen)
+ {
+@@ -5170,6 +5237,17 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
  		current_block_start_target=(uintptr)get_target();
  	
  		log_startblock();
@@ -143,7 +187,7 @@ index d4017a47..08e66e58 100644
  
  		if (bi->count>=0) { /* Need to generate countdown code */
  			compemu_raw_mov_l_mi((uintptr)&regs.pc_p,(uintptr)pc_hist[0].location);
-@@ -5638,6 +5699,40 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
+@@ -5621,6 +5699,40 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
  		}
  #endif
  
@@ -183,4 +227,23 @@ index d4017a47..08e66e58 100644
 +#endif
  		log_dump();
  		align_target(align_jumps);
+ 
+diff --git b/sources/src/newcpu.c a/sources/src/newcpu.c
+index 0a194a8b..f9fd3598 100644
+--- b/sources/src/newcpu.c
++++ a/sources/src/newcpu.c
+@@ -5581,8 +5581,14 @@ void execute_normal(void)
+ 
+ 		special_mem = special_mem_default;
+ 		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
++#ifdef __LIBRETRO_JIT_ENABLE__
++		jit_snap_begin(&pc_hist[blocklen]);
++#endif
+ 
+ 		(*cpufunctbl[r->opcode])(r->opcode);
++#ifdef __LIBRETRO_JIT_ENABLE__
++		jit_snap_end(&pc_hist[blocklen], r->pc_p);
++#endif
+ 	
+ 		cpu_cycles = 4 * CYCLE_UNIT;
  

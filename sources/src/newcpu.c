@@ -5581,14 +5581,8 @@ void execute_normal(void)
 
 		special_mem = special_mem_default;
 		pc_hist[blocklen].location = (uae_u16*)r->pc_p;
-#ifdef __LIBRETRO_JIT_ENABLE__
-		jit_snap_begin(&pc_hist[blocklen]);
-#endif
 
 		(*cpufunctbl[r->opcode])(r->opcode);
-#ifdef __LIBRETRO_JIT_ENABLE__
-		jit_snap_end(&pc_hist[blocklen], r->pc_p);
-#endif
 	
 		cpu_cycles = 4 * CYCLE_UNIT;
 

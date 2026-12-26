@@ -80,27 +80,10 @@ struct cpu_history {
 #ifdef UAE
 	uae_u8  specmem;
 #endif
-	/* Bytes of the instruction as they were when the interpreter executed it
-	 * while recording the block (see compile_block: the recorded run may
-	 * overwrite instructions that follow in the same block). */
-	uae_u8  ilen;
-	uae_u16 snap[5];
 };
 #ifndef __cplusplus
 typedef struct cpu_history cpu_history; /* newcpu.c is C and uses the bare name */
 #endif
-
-/* Remember the instruction bytes before the interpreter executes the instruction
- * at h->location, and its length afterwards (pc_p is the PC after execution). */
-static inline void jit_snap_begin(struct cpu_history *h)
-{
-	memcpy(h->snap, h->location, sizeof h->snap);
-}
-static inline void jit_snap_end(struct cpu_history *h, const void *pc_p_after)
-{
-	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
-	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
-}
 
 union cacheline {
 	cpuop_func *handler;
