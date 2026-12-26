@@ -468,17 +468,9 @@ void compemu_exc_make_frame(int format, int sr, int currpc, int nr, int tmp);
 void compemu_bkpt(void);
 extern bool disasm_this_inst;
 
-/* Immediates/displacements read here are baked into the generated code, so
- * they are remembered (see compile_block) and re-checked against memory each
- * time the block is entered: this lets the JIT cope with self-modifying code
- * that patches operands in RAM without flushing the CPU cache. */
-extern void jit_note_code_bytes(const void *p, int size);
-static inline uae_u8 jit_comp_get_ibyte(uae_u8 *p) { jit_note_code_bytes(p - 1, 2); return do_get_mem_byte(p); }
-static inline uae_u16 jit_comp_get_iword(uae_u16 *p) { jit_note_code_bytes(p, 2); return do_get_mem_word(p); }
-static inline uae_u32 jit_comp_get_ilong(uae_u32 *p) { jit_note_code_bytes(p, 4); return do_get_mem_long(p); }
-#define comp_get_ibyte(o) jit_comp_get_ibyte((uae_u8 *)(comp_pc_p + (o) + 1))
-#define comp_get_iword(o) jit_comp_get_iword((uae_u16 *)(comp_pc_p + (o)))
-#define comp_get_ilong(o) jit_comp_get_ilong((uae_u32 *)(comp_pc_p + (o)))
+#define comp_get_ibyte(o) do_get_mem_byte((uae_u8 *)(comp_pc_p + (o) + 1))
+#define comp_get_iword(o) do_get_mem_word((uae_u16 *)(comp_pc_p + (o)))
+#define comp_get_ilong(o) do_get_mem_long((uae_u32 *)(comp_pc_p + (o)))
 
 struct blockinfo_t;
 

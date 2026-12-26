@@ -4034,41 +4034,6 @@ int check_for_cache_miss(void)
 }
 
 
-#if defined(CPU_x86_64) || defined(CPU_i386) || defined(CPU_arm64)
-#define JIT_SMC_CHECK 1
-#define JIT_SMC_MAX 96
-/* Operands (immediates, displacements) and opcodes read while translating a
- * block are baked into the native code. Code that patches them in RAM without
- * flushing the cache would otherwise keep running the old instructions, so
- * they are re-checked against memory each time the block is entered. */
-static struct { const uae_u8 *p; int size; } jit_smc_note[JIT_SMC_MAX];
-static int jit_smc_n;
-extern "C" void jit_note_code_bytes(const void *p, int size)
-{
-	for (int i = 0; i < jit_smc_n; i++)
-		if (jit_smc_note[i].p == (const uae_u8 *)p && jit_smc_note[i].size == size)
-			return;
-	if (jit_smc_n < JIT_SMC_MAX && !isinrom((uintptr)p)) {
-		jit_smc_note[jit_smc_n].p = (const uae_u8 *)p;
-		jit_smc_note[jit_smc_n].size = size;
-		jit_smc_n++;
-	}
-}
-static void* popall_smc_miss=NULL;
-static void smc_miss(void)
-{
-	JST(0);
-	blockinfo*  bi=get_blockinfo_addr(regs.pc_p);
-	if (bi) {
-		invalidate_block(bi);
-		raise_in_cl_list(bi);
-	}
-	execute_normal();
-}
-#else
-extern "C" void jit_note_code_bytes(const void *, int) { }
-#endif
-
 static void recompile_block(void)
 {
 	JST(1);
@@ -4304,14 +4269,6 @@ static inline void create_popalls(void)
 	raw_pop_preserved_regs();
 	compemu_raw_jmp(JITMEM(cache_miss));
 
-#ifdef JIT_SMC_CHECK
-	align_target(align_jumps);
-	popall_smc_miss=get_target();
-	raw_inc_sp(stack_space);
-	raw_pop_preserved_regs();
-	compemu_raw_jmp(JITMEM(smc_miss));
-
-#endif
 	align_target(align_jumps);
 	popall_recompile_block=get_target();
 	raw_inc_sp(stack_space);
@@ -5096,14 +5053,7 @@ void compile_block(cpu_history *pc_hist, int blocklen, int totcycles)
 		 * all compiled blocks, since an older one may hold stale code. */
 		for (int k = 0; k < blocklen; k++) {
 			if (memcmp(pc_hist[k].snap, pc_hist[k].location, pc_hist[k].ilen)) {
-				/* Blocks compiled earlier verify their own code bytes before running
-				 * (JIT_SMC_CHECK), so only the block starting here needs dropping;
-				 * a full flush would recompile everything over and over. */
-				blockinfo* sb = get_blockinfo_addr(pc_hist[k].location);
-				if (sb) {
-					invalidate_block(sb);
-					raise_in_cl_list(sb);
-				}
+				flush_icache_hard(3);
 				if (k == 0)
 					return;
 				totcycles = totcycles / blocklen * k;
@@ -5237,17 +5187,6 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 		current_block_start_target=(uintptr)get_target();
 	
 		log_startblock();
-#ifdef JIT_SMC_CHECK
-		jit_smc_n = 0;
-		for (int q = 0; q < blocklen; q++) jit_note_code_bytes(pc_hist[q].location, 2);
-		uae_u8 *smc_jmp = (uae_u8 *)get_target();
-#if defined(CPU_arm64)
-		emit_long(0xD503201F); /* nop, becomes 'b <check>' if the block needs checking */
-#else
-		emit_byte(0xe9); emit_long(0);
-#endif
-		uae_u8 *smc_body = (uae_u8 *)get_target();
-#endif
 
 		if (bi->count>=0) { /* Need to generate countdown code */
 			compemu_raw_mov_l_mi((uintptr)&regs.pc_p,(uintptr)pc_hist[0].location);
@@ -5699,40 +5638,6 @@ static void compile_block(cpu_history* pc_hist, int blocklen)
 		}
 #endif
 
-#ifdef JIT_SMC_CHECK
-		{
-			uae_u8 *chk;
-			if (jit_smc_n == 0) {
-#if defined(CPU_arm64)
-				/* the nop placed at the start of the block stays */
-#else
-				smc_jmp[0] = 0x0f; smc_jmp[1] = 0x1f; smc_jmp[2] = 0x44; smc_jmp[3] = 0x00; smc_jmp[4] = 0x00;
-#endif
-			} else {
-				uae_u8 *fail = (uae_u8 *)get_target();
-				compemu_raw_mov_l_mi((uintptr)&regs.pc_p,(uintptr)pc_hist[0].location);
-				compemu_raw_jmp((uintptr)popall_smc_miss);
-				chk = (uae_u8 *)get_target();
-				for (int q = 0; q < jit_smc_n; q++) {
-					if (jit_smc_note[q].size == 4)
-						compemu_raw_cmp_l_mi((uintptr)jit_smc_note[q].p, (uintptr)*(const uae_u32 *)jit_smc_note[q].p);
-					else
-						compemu_raw_cmp_w_mi((uintptr)jit_smc_note[q].p, (uintptr)*(const uae_u16 *)jit_smc_note[q].p);
-					compemu_raw_jnz((uintptr)fail);
-				}
-				compemu_raw_jmp((uintptr)smc_body);
-#if defined(CPU_arm64)
-				if (!a64_in_branch_range((uintptr)smc_jmp, (uintptr)chk))
-					jit_abort("JIT AArch64: SMC check out of range");
-				*(uae_u32 *)smc_jmp = a64_b_insn((uintptr)smc_jmp, (uintptr)chk);
-				flush_cpu_icache(smc_jmp, smc_jmp + 4);
-#else
-				uae_s32 rel = (uae_s32)(chk - (smc_jmp + 5));
-				memcpy(smc_jmp + 1, &rel, 4);
-#endif
-			}
-		}
-#endif
 		log_dump();
 		align_target(align_jumps);
 
