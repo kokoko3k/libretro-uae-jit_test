@@ -29,7 +29,7 @@
 #include "custom.h"
 #include "newcpu.h"
 
-#ifdef __LIBRETRO__
+#if defined(__LIBRETRO__) && !defined(JIT)
 #ifndef PAGE_READONLY
 #define PAGE_READONLY           0x02
 #endif

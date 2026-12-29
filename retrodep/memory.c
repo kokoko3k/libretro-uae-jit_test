@@ -22,6 +22,16 @@
 
 uae_u32 max_z3fastmem;
 
+#ifdef _WIN32
+/* This file emulates a few Win32 calls on top of POSIX; on Windows keep the
+ * emulation apart from the real ones declared by <windows.h>. */
+#define SYSTEM_INFO jit_emu_SYSTEM_INFO
+#define GetSystemInfo jit_emu_GetSystemInfo
+#define VirtualAlloc jit_emu_VirtualAlloc
+#define VirtualFree jit_emu_VirtualFree
+#define SIZE_T jit_emu_SIZE_T
+#endif
+
 #if defined(NATMEM_OFFSET)
 
 #include "include/newcpu.h"
@@ -295,15 +305,39 @@ void cache_free (uae_u8 *cache)
 	virtualfreewithlock (cache, 0, MEM_RELEASE);
 }
 
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
 uae_u8 *cache_alloc (int size)
 {
 	size = size < sysconf(_SC_PAGESIZE) ? sysconf(_SC_PAGESIZE) : size;
 
-	void *cache = mmap(0, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
-	if (!cache) {
+	void *cache = MAP_FAILED;
+#if defined(JIT) && defined(__x86_64__)
+	/* the generated code reaches the data of the core with rip-relative operands,
+	 * so the code cache must be within 2GB of them: look for room next to this library */
+	{
+		uintptr_t here = (uintptr_t) &cache_alloc & ~(uintptr_t) 0xfffff;
+		uintptr_t step;
+		for (step = 0x1000000; step < 0x60000000 && cache == MAP_FAILED; step += 0x1000000) {
+			int dir;
+			for (dir = 0; dir < 2 && cache == MAP_FAILED; dir++) {
+				uintptr_t want = dir ? here + step : here - step;
+				void *p = mmap((void *) want, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+				if (p != MAP_FAILED && p != (void *) want)
+					munmap(p, size); /* old kernels ignore MAP_FIXED_NOREPLACE */
+				else
+					cache = p;
+			}
+		}
+	}
+#endif
+	if (cache == MAP_FAILED)
+		cache = mmap(0, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (cache == MAP_FAILED) {
 		write_log ("Cache_Alloc of %d failed. ERR=%d\n", size, errno);
 	}
-	return (uae_u8 *) cache;
+	return cache == MAP_FAILED ? NULL : (uae_u8 *) cache;
 
 //fixme:	return virtualallocwithlock (NULL, size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
 }
@@ -420,7 +454,31 @@ bool preinit_shm (void)
 
 	write_log (_T("Total physical RAM %lluM, all RAM %lluM. Attempting to reserve: %uM.\n"), totalphys64 >> 20, total64 >> 20, natmem_size >> 20);
 	natmem_offset = 0;
-	if (natmem_size <= 768 * 1024 * 1024) {
+#if defined(JIT) && defined(__x86_64__)
+	/* The generated code adds natmem_offset as a signed 32-bit displacement: the area has to
+	 * start below 2GB (it may end above). Leave the top of the first 2GB to jit_low_alloc(). */
+	{
+		uae_u32 p;
+		/* (on Windows the area cannot cover 0x7ffe0000: a smaller one is tried) */
+		while (!natmem_offset) {
+		for (p = 0x10000000; p < 0x40000000; p += 0x08000000) {
+			/* (VirtualAlloc() above is malloc() for reservations: it ignores the address) */
+			void *m = mmap ((void*)VALUE_TO_PTR(p), natmem_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+				MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+			if (m == (void *)VALUE_TO_PTR(p)) {
+				natmem_offset = (uae_u8*)m;
+				break;
+			}
+			if (m != MAP_FAILED)
+				munmap (m, natmem_size); /* old kernels ignore MAP_FIXED_NOREPLACE */
+		}
+		if (natmem_offset || natmem_size <= 384 * 1024 * 1024)
+			break;
+		natmem_size -= 128 * 1024 * 1024;
+		}
+	}
+#endif
+	if (!natmem_offset && natmem_size <= 768 * 1024 * 1024) {
 		uae_u32 p = 0x78000000 - natmem_size;
 		for (;;) {
 			natmem_offset = (uae_u8*)VirtualAlloc ((void*)VALUE_TO_PTR(p), natmem_size, MEM_RESERVE, PAGE_READWRITE);

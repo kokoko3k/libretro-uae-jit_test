@@ -780,6 +780,7 @@ genmovemel (uae_u16 opcode)
 	break;
     case sz_word:
 	comprintf("\t\t\treadword(tmp,i,scratchie);\n"
+		  "\t\t\tsign_extend_16_rr(i,i);\n"
 		  "\t\t\tadd_l_ri(tmp,2);\n");
 	break;
     default: abort();
@@ -810,6 +811,9 @@ genmovemle (uae_u16 opcode)
        on her, but unfortunately, gfx mem isn't "real" mem, and thus that
        act of cleverness means that movmle must pay attention to special_mem,
        or Genetic Species is a rather boring-looking game ;-) */
+    if (table68k[opcode].dmode == Apdi)
+	comprintf("\tif (1 && !special_mem && !(mask & (1 << (7 - dstreg)))) {\n");
+    else
     comprintf("\tif (1 && !special_mem) {\n");
     comprintf("\tget_n_addr(srca,native,scratchie);\n");
 
@@ -877,16 +881,30 @@ genmovemle (uae_u16 opcode)
 	}
     }
     else {  /* Pre-decrement */
+	comprintf("\tint orig=scratchie++;\n"
+		  "\tmov_l_rr(orig,8+dstreg);\n");
 	comprintf("\tfor (i=0;i<16;i++) {\n"
 		  "\t\tif ((mask>>i)&1) {\n");
 	switch(table68k[opcode].size) {
 	 case sz_long:
 	    comprintf("\t\t\tsub_l_ri(srca,4);\n"
-		      "\t\t\twritelong(srca,15-i,scratchie);\n");
+		      "\t\t\tif (15-i == 8+dstreg) {\n"
+		      "\t\t\t\tint t2=scratchie++;\n"
+		      "\t\t\t\tmov_l_rr(t2,orig);\n"
+		      "\t\t\t\tsub_l_ri(t2,4);\n"
+		      "\t\t\t\twritelong(srca,t2,scratchie);\n"
+		      "\t\t\t} else\n"
+		      "\t\t\t\twritelong(srca,15-i,scratchie);\n");
 	    break;
 	 case sz_word:
 	    comprintf("\t\t\tsub_l_ri(srca,2);\n"
-		      "\t\t\twriteword(srca,15-i,scratchie);\n");
+		      "\t\t\tif (15-i == 8+dstreg) {\n"
+		      "\t\t\t\tint t2=scratchie++;\n"
+		      "\t\t\t\tmov_l_rr(t2,orig);\n"
+		      "\t\t\t\tsub_l_ri(t2,2);\n"
+		      "\t\t\t\twriteword(srca,t2,scratchie);\n"
+		      "\t\t\t} else\n"
+		      "\t\t\t\twriteword(srca,15-i,scratchie);\n");
 	    break;
 	 default: abort();
 	}

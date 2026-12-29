@@ -31,6 +31,14 @@ typedef uae_u32 uintptr;
 #endif // 0
 
 #include "sysdeps.h"
+#include "jit_call_libretro.h"
+
+#if defined(__x86_64__)
+/* Addresses handed to the code emitter must keep their full width: the data of a
+ * shared library is not below 4GB (see emit_mem_disp in compemu_raw_x86.c). */
+#undef PTR_TO_UINT32
+#define PTR_TO_UINT32(ptr) ((uintptr_t)(ptr))
+#endif
 
 /* Now that we do block chaining, and also have linked lists on each tag,
    TAGMASK can be much smaller and still do its job. Saves several megs
@@ -48,9 +56,24 @@ typedef struct {
   uae_u16* location;
   uae_u8  cycles;
   uae_u8  specmem;
-  uae_u8  dummy2;
+  uae_u8  ilen;
   uae_u8  dummy3;
+  uae_u16 snap[5];
 } cpu_history;
+
+/* Bytes of an instruction as the interpreter saw them while a block is being
+ * recorded (the recorded run may overwrite instructions that follow in the same
+ * block), and its length. Used to detect self-modifying code. */
+static inline void jit_snap_begin(cpu_history *h)
+{
+	memcpy(h->snap, h->location, sizeof h->snap);
+}
+static inline void jit_snap_end(cpu_history *h, const void *pc_p_after)
+{
+	ptrdiff_t dl = (const uae_u8 *)pc_p_after - (const uae_u8 *)h->location;
+	h->ilen = (dl > 0 && dl <= (ptrdiff_t)sizeof h->snap) ? (uae_u8)dl : (uae_u8)sizeof h->snap;
+}
+extern void jit_note_code_bytes(const void *p, int size);
 
 struct blockinfo_t;
 
@@ -142,7 +165,11 @@ int check_for_cache_miss (void);
 #define scaled_cycles(x) (currprefs.m68k_speed==-1?(((x)/SCALE)?(((x)/SCALE<MAXCYCLES?((x)/SCALE):MAXCYCLES)):1):(x))
 
 extern uae_u32 needed_flags;
+#if defined(__x86_64__)
+extern cacheline *cache_tags; /* below 2GB, see compemu_support.c */
+#else
 extern cacheline cache_tags[];
+#endif
 extern uae_u8* comp_pc_p;
 extern uae_u8* pushall_call_handler;
 
@@ -284,9 +311,9 @@ extern int touchcnt;
 #define RW1 uae_u32
 #define RW2 uae_u32
 #define RW4 uae_u32
-#define MEMR uae_u32
-#define MEMW uae_u32
-#define MEMRW uae_u32
+#define MEMR uintptr_t
+#define MEMW uintptr_t
+#define MEMRW uintptr_t
 
 #define FW   uae_u32
 #define FR   uae_u32
@@ -319,12 +346,13 @@ DECLARE(bts_l_ri(RW4 r, IMM i));
 DECLARE(bts_l_rr(RW4 r, R4 b));
 DECLARE(btr_l_ri(RW4 r, IMM i));
 DECLARE(btr_l_rr(RW4 r, R4 b));
-DECLARE(mov_l_rm(W4 d, IMM s));
+DECLARE(mov_l_rm(W4 d, MEMRW s));
+DECLARE(mov_q_rm(W4 d, MEMRW s));
 DECLARE(call_r(R4 r));
-DECLARE(sub_l_mi(IMM d, IMM s));
-DECLARE(mov_l_mi(IMM d, IMM s));
-DECLARE(mov_w_mi(IMM d, IMM s));
-DECLARE(mov_b_mi(IMM d, IMM s));
+DECLARE(sub_l_mi(MEMRW d, IMM s));
+DECLARE(mov_l_mi(MEMRW d, IMM s));
+DECLARE(mov_w_mi(MEMRW d, IMM s));
+DECLARE(mov_b_mi(MEMRW d, IMM s));
 DECLARE(rol_b_ri(RW1 r, IMM i));
 DECLARE(rol_w_ri(RW2 r, IMM i));
 DECLARE(rol_l_ri(RW4 r, IMM i));
@@ -356,11 +384,11 @@ DECLARE(shra_l_ri(RW4 r, IMM i));
 DECLARE(shra_w_ri(RW2 r, IMM i));
 DECLARE(shra_b_ri(RW1 r, IMM i));
 DECLARE(setcc(W1 d, IMM cc));
-DECLARE(setcc_m(IMM d, IMM cc));
+DECLARE(setcc_m(MEMRW d, IMM cc));
 DECLARE(cmov_b_rr(RW1 d, R1 s, IMM cc));
 DECLARE(cmov_w_rr(RW2 d, R2 s, IMM cc));
 DECLARE(cmov_l_rr(RW4 d, R4 s, IMM cc));
-DECLARE(cmov_l_rm(RW4 d, IMM s, IMM cc));
+DECLARE(cmov_l_rm(RW4 d, MEMRW s, IMM cc));
 DECLARE(bsf_l_rr(W4 d, R4 s));
 DECLARE(pop_m(IMM d));
 DECLARE(push_m(IMM d));
@@ -386,6 +414,7 @@ DECLARE(mov_w_mrr_indexed(R4 baser, R4 index, R2 s));
 DECLARE(mov_b_mrr_indexed(R4 baser, R4 index, R1 s));
 DECLARE(mov_l_rm_indexed(W4 d, IMM base, R4 index));
 DECLARE(mov_l_rR(W4 d, R4 s, IMM offset));
+DECLARE(mov_q_rR(W4 d, R4 s, IMM offset));
 DECLARE(mov_w_rR(W2 d, R4 s, IMM offset));
 DECLARE(mov_b_rR(W1 d, R4 s, IMM offset));
 DECLARE(mov_l_brR(W4 d, R4 s, IMM offset));
@@ -405,17 +434,17 @@ DECLARE(mov_b_bRr(R4 d, R1 s, IMM offset));
 DECLARE(gen_bswap_32(RW4 r));
 DECLARE(gen_bswap_16(RW2 r));
 DECLARE(mov_l_rr(W4 d, R4 s));
-DECLARE(mov_l_mr(IMM d, R4 s));
-DECLARE(mov_w_mr(IMM d, R2 s));
-DECLARE(mov_w_rm(W2 d, IMM s));
-DECLARE(mov_b_mr(IMM d, R1 s));
-DECLARE(mov_b_rm(W1 d, IMM s));
+DECLARE(mov_l_mr(MEMRW d, R4 s));
+DECLARE(mov_w_mr(MEMRW d, R2 s));
+DECLARE(mov_w_rm(W2 d, MEMRW s));
+DECLARE(mov_b_mr(MEMRW d, R1 s));
+DECLARE(mov_b_rm(W1 d, MEMRW s));
 DECLARE(mov_l_ri(W4 d, IMM s));
 DECLARE(mov_w_ri(W2 d, IMM s));
 DECLARE(mov_b_ri(W1 d, IMM s));
-DECLARE(add_l_mi(IMM d, IMM s) );
-DECLARE(add_w_mi(IMM d, IMM s) );
-DECLARE(add_b_mi(IMM d, IMM s) );
+DECLARE(add_l_mi(MEMRW d, IMM s) );
+DECLARE(add_w_mi(MEMRW d, IMM s) );
+DECLARE(add_b_mi(MEMRW d, IMM s) );
 DECLARE(test_l_ri(R4 d, IMM i));
 DECLARE(test_l_rr(R4 d, R4 s));
 DECLARE(test_w_rr(R2 d, R2 s));
@@ -550,9 +579,13 @@ int is_const (int r);
 void register_branch (uae_u32 not_taken, uae_u32 taken, uae_u8 cond);
 void empty_optimizer (void);
 
-#define comp_get_ibyte(o) do_get_mem_byte((uae_u8 *)(comp_pc_p + (o) + 1))
-#define comp_get_iword(o) do_get_mem_word((uae_u16 *)(comp_pc_p + (o)))
-#define comp_get_ilong(o) do_get_mem_long((uae_u32 *)(comp_pc_p + (o)))
+/* every code byte the translator reads is also noted: the block checks them on entry */
+static inline uae_u8 jit_comp_get_ibyte(uae_u8 *p) { jit_note_code_bytes(p - 1, 2); return do_get_mem_byte(p); }
+static inline uae_u16 jit_comp_get_iword(uae_u16 *p) { jit_note_code_bytes(p, 2); return do_get_mem_word(p); }
+static inline uae_u32 jit_comp_get_ilong(uae_u32 *p) { jit_note_code_bytes(p, 4); return do_get_mem_long(p); }
+#define comp_get_ibyte(o) jit_comp_get_ibyte((uae_u8 *)(comp_pc_p + (o) + 1))
+#define comp_get_iword(o) jit_comp_get_iword((uae_u16 *)(comp_pc_p + (o)))
+#define comp_get_ilong(o) jit_comp_get_ilong((uae_u32 *)(comp_pc_p + (o)))
 
 struct blockinfo_t;
 
@@ -587,7 +620,7 @@ typedef struct blockinfo_t {
     struct blockinfo_t* next;
     struct blockinfo_t** prev_p;
 
-    uae_u32 min_pcp;
+    uintptr_t min_pcp;
     uae_u8 optlevel;
     uae_u8 needed_flags;
     uae_u8 status;

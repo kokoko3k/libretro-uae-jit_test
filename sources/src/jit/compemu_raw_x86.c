@@ -11,6 +11,29 @@ extern uae_u8 *natmem_offset, *natmem_offset_end;
 #define EDX_INDEX 2
 #define EBX_INDEX 3
 #define ESP_INDEX 4
+/* Operand of an instruction that refers to the C data at absolute address a.
+ * On x86-64 the ModR/M byte 0x05+8*r means [rip+disp32]: the displacement is
+ * relative to the end of the instruction, "tail" is the number of bytes
+ * (immediates) that still follow this displacement. The data must be within
+ * 2GB of the code cache, which cache_alloc() makes sure of. On x86-32 the same
+ * bytes mean an absolute address. */
+static inline void emit_mem_disp(uintptr_t a, int tail)
+{
+#if defined(__x86_64__)
+	if (a < 0x80000000UL) {
+		/* below 2GB (the tables of the core): absolute address, the modrm byte
+		 * just emitted (mod=00, rm=101: rip-relative) becomes rm=100 + SIB 0x25 */
+		((uae_u8 *) get_target())[-1] = (((uae_u8 *) get_target())[-1] & ~7) | 4;
+		emit_byte(0x25);
+		emit_long((uae_u32) a);
+		return;
+	}
+	emit_long((uae_u32)(a - ((uintptr_t)get_target() + 4 + tail)));
+#else
+	emit_long((uae_u32)a);
+#endif
+}
+
 #define EBP_INDEX 5
 #define ESI_INDEX 6
 #define EDI_INDEX 7
@@ -34,7 +57,10 @@ extern uae_u8 *natmem_offset, *natmem_offset_end;
 #define REG_RESULT EAX_INDEX
 
 /* The registers subroutines take their first and second argument in */
-#if defined(__x86_64__)
+#if defined(__x86_64__) && defined(_WIN32)
+#define REG_PAR1 ECX_INDEX /* Win64 calling convention */
+#define REG_PAR2 EDX_INDEX
+#elif defined(__x86_64__)
 #define REG_PAR1 EDI_INDEX
 #define REG_PAR2 ESI_INDEX
 #else
@@ -54,8 +80,9 @@ extern uae_u8 *natmem_offset, *natmem_offset_end;
 
 uae_u8 always_used[]={4,0xff};
 #if defined(__x86_64__)
-uae_u8 can_byte[]={0,1,2,3,5,6,7,8,9,10,11,12,13,14,15,0xff};
-uae_u8 can_word[]={0,1,2,3,5,6,7,8,9,10,11,12,13,14,15,0xff};
+/* the byte instructions are emitted without REX prefix: only the registers that have an 8 bit name without it */
+uae_u8 can_byte[]={0,1,2,3,0xff};
+uae_u8 can_word[]={0,1,2,3,5,6,7,0xff};
 #else
 uae_u8 can_byte[]={0,1,2,3,0xff};
 uae_u8 can_word[]={0,1,2,3,5,6,7,0xff};
@@ -236,7 +263,7 @@ LOWFUNC(NONE,WRITE,2,raw_mov_l_mi,(MEMW d, IMM s))
 {
 	emit_byte(0xc7);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 4);
 	emit_long(s);
 }
 LENDFUNC(NONE,WRITE,2,raw_mov_l_mi,(MEMW d, IMM s))
@@ -246,7 +273,7 @@ LOWFUNC(NONE,WRITE,2,raw_mov_w_mi,(MEMW d, IMM s))
 	emit_byte(0x66);
 	emit_byte(0xc7);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 2);
 	emit_word(s);
 }
 LENDFUNC(NONE,WRITE,2,raw_mov_w_mi,(MEMW d, IMM s))
@@ -255,7 +282,7 @@ LOWFUNC(NONE,WRITE,2,raw_mov_b_mi,(MEMW d, IMM s))
 {
 	emit_byte(0xc6);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 1);
 	emit_byte(s);
 }
 LENDFUNC(NONE,WRITE,2,raw_mov_b_mi,(MEMW d, IMM s))
@@ -264,7 +291,7 @@ LOWFUNC(WRITE,RMW,2,raw_rol_b_mi,(MEMRW d, IMM i))
 {
 	emit_byte(0xc0);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 1);
 	emit_byte(i);
 }
 LENDFUNC(WRITE,RMW,2,raw_rol_b_mi,(MEMRW d, IMM i))
@@ -536,7 +563,7 @@ LOWFUNC(READ,WRITE,2,raw_setcc_m,(MEMW d, IMM cc))
 	emit_byte(0x0f);
 	emit_byte(0x90+cc);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 0);
 }
 LENDFUNC(READ,WRITE,2,raw_setcc_m,(MEMW d, IMM cc))
 
@@ -764,9 +791,17 @@ LENDFUNC(NONE,WRITE,3,raw_mov_b_mrr_indexed,(R4 baser, R4 index, R1 s))
 
 LOWFUNC(NONE,READ,3,raw_mov_l_rm_indexed,(W4 d, IMM base, R4 index))
 {
+#if defined(__x86_64__)
+	/* the only tables read this way (baseaddr, mem_banks) hold host pointers: 8 bytes per entry */
+	emit_byte(0x48);
+	emit_byte(0x8b);
+	emit_byte(0x04+8*d);
+	emit_byte(0xc5+8*index);
+#else
 	emit_byte(0x8b);
 	emit_byte(0x04+8*d);
 	emit_byte(0x85+8*index);
+#endif
 	emit_long(base);
 }
 LENDFUNC(NONE,READ,3,raw_mov_l_rm_indexed,(W4 d, IMM base, R4 index))
@@ -789,13 +824,29 @@ LOWFUNC(NONE,READ,4,raw_cmov_l_rm_indexed,(W4 d, IMM base, R4 index, IMM cond))
 }
 LENDFUNC(NONE,READ,4,raw_cmov_l_rm_indexed,(W4 d, IMM base, R4 index, IMM cond))
 
-LOWFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, IMM mem, IMM cond))
+#if defined(__x86_64__)
+/* 64-bit variant for tables of host pointers (cache_tags: 8 bytes per entry) */
+LOWFUNC(NONE,READ,4,raw_cmov_q_rm_indexed,(W4 d, IMM base, R4 index, IMM cond))
+{
+	emit_byte(0x48);
+	emit_byte(0x0f);
+	emit_byte(0x40+cond);
+	emit_byte(0x04+8*d);
+	emit_byte(0xc5+8*index);
+	emit_long(base);
+}
+LENDFUNC(NONE,READ,4,raw_cmov_q_rm_indexed,(W4 d, IMM base, R4 index, IMM cond))
+#else
+#define raw_cmov_q_rm_indexed raw_cmov_l_rm_indexed
+#endif
+
+LOWFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, MEMR mem, IMM cond))
 {
 	if (have_cmov) {
 		emit_byte(0x0f);
 		emit_byte(0x40+cond);
 		emit_byte(0x05+8*d);
-		emit_long(mem);
+		emit_mem_disp(mem, 0);
 	}
 	else { /* replacement using branch and mov */
 		int uncc=(cond^1);
@@ -803,10 +854,10 @@ LOWFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, IMM mem, IMM cond))
 		emit_byte(6);  /* skip next 6 bytes if not cc=true */
 		emit_byte(0x8b);
 		emit_byte(0x05+8*d);
-		emit_long(mem);
+		emit_mem_disp(mem, 0);
 	}
 }
-LENDFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, IMM mem, IMM cond))
+LENDFUNC(NONE,READ,3,raw_cmov_l_rm,(W4 d, MEMR mem, IMM cond))
 
 LOWFUNC(NONE,READ,3,raw_mov_l_rR,(W4 d, R4 s, IMM offset))
 {
@@ -815,6 +866,20 @@ LOWFUNC(NONE,READ,3,raw_mov_l_rR,(W4 d, R4 s, IMM offset))
 	emit_byte(offset);
 }
 LENDFUNC(NONE,READ,3,raw_mov_l_rR,(W4 d, R4 s, IMM offset))
+
+#if defined(__x86_64__)
+/* 64-bit load, for the function pointers of the memory banks */
+LOWFUNC(NONE,READ,3,raw_mov_q_rR,(W4 d, R4 s, IMM offset))
+{
+	emit_byte(0x48);
+	emit_byte(0x8b);
+	emit_byte(0x40+8*d+s);
+	emit_byte(offset);
+}
+LENDFUNC(NONE,READ,3,raw_mov_q_rR,(W4 d, R4 s, IMM offset))
+#else
+#define raw_mov_q_rR raw_mov_l_rR
+#endif
 
 LOWFUNC(NONE,READ,3,raw_mov_w_rR,(W2 d, R4 s, IMM offset))
 {
@@ -1003,67 +1068,77 @@ LENDFUNC(NONE,NONE,2,raw_mov_l_rr,(W4 d, R4 s))
 
 LOWFUNC(NONE,WRITE,2,raw_mov_l_mr,(MEMR d, R4 s))
 {
-#if defined(__x86_64__)
-	emit_byte(0x48); // Prefix for 64bit register
-	emit_byte(0x89);
-	emit_byte(0x04+8*s); // ModR/M for "use sib byte"
-	emit_byte(0x25); // sib byte for "direct no index"
-#else
 	emit_byte(0x89);
 	emit_byte(0x05+8*s);
-#endif // __x86_64__
-	emit_long(d);
+	emit_mem_disp(d, 0);
 }
 LENDFUNC(NONE,WRITE,2,raw_mov_l_mr,(MEMR d, R4 s))
 
 LOWFUNC(NONE,READ,2,raw_mov_l_rm,(W4 d, MEMR s))
 {
-#if defined(__x86_64__)
-	emit_byte(0x48); // Prefix for 64bit register
-	emit_byte(0x8b);
-	emit_byte(0x04+8*d); // ModR/M for "use sib byte"
-	emit_byte(0x25); // sib byte for "direct no index"
-#else
 	emit_byte(0x8b);
 	emit_byte(0x05+8*d);
-#endif // __x86_64__
-	emit_long(s);
+	emit_mem_disp(s, 0);
 }
 LENDFUNC(NONE,READ,2,raw_mov_l_rm,(W4 d, MEMR s))
 
-LOWFUNC(NONE,WRITE,2,raw_mov_w_mr,(IMM d, R2 s))
+#if defined(__x86_64__)
+/* 64-bit variants, for host pointers (regs.pc_p, bi->pc_p, ...) */
+LOWFUNC(NONE,WRITE,2,raw_mov_q_mr,(MEMR d, R4 s))
+{
+	emit_byte(0x48);
+	emit_byte(0x89);
+	emit_byte(0x05+8*s);
+	emit_mem_disp(d, 0);
+}
+LENDFUNC(NONE,WRITE,2,raw_mov_q_mr,(MEMR d, R4 s))
+
+LOWFUNC(NONE,READ,2,raw_mov_q_rm,(W4 d, MEMR s))
+{
+	emit_byte(0x48);
+	emit_byte(0x8b);
+	emit_byte(0x05+8*d);
+	emit_mem_disp(s, 0);
+}
+LENDFUNC(NONE,READ,2,raw_mov_q_rm,(W4 d, MEMR s))
+#else
+#define raw_mov_q_mr raw_mov_l_mr
+#define raw_mov_q_rm raw_mov_l_rm
+#endif
+
+LOWFUNC(NONE,WRITE,2,raw_mov_w_mr,(MEMRW d, R2 s))
 {
 	emit_byte(0x66);
 	emit_byte(0x89);
 	emit_byte(0x05+8*s);
-	emit_long(d);
+	emit_mem_disp(d, 0);
 }
-LENDFUNC(NONE,WRITE,2,raw_mov_w_mr,(IMM d, R2 s))
+LENDFUNC(NONE,WRITE,2,raw_mov_w_mr,(MEMRW d, R2 s))
 
-LOWFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, IMM s))
+LOWFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, MEMRW s))
 {
 	emit_byte(0x66);
 	emit_byte(0x8b);
 	emit_byte(0x05+8*d);
-	emit_long(s);
+	emit_mem_disp(s, 0);
 }
-LENDFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, IMM s))
+LENDFUNC(NONE,READ,2,raw_mov_w_rm,(W2 d, MEMRW s))
 
-LOWFUNC(NONE,WRITE,2,raw_mov_b_mr,(IMM d, R1 s))
+LOWFUNC(NONE,WRITE,2,raw_mov_b_mr,(MEMRW d, R1 s))
 {
 	emit_byte(0x88);
 	emit_byte(0x05+8*s);
-	emit_long(d);
+	emit_mem_disp(d, 0);
 }
-LENDFUNC(NONE,WRITE,2,raw_mov_b_mr,(IMM d, R1 s))
+LENDFUNC(NONE,WRITE,2,raw_mov_b_mr,(MEMRW d, R1 s))
 
-LOWFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, IMM s))
+LOWFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, MEMRW s))
 {
 	emit_byte(0x8a);
 	emit_byte(0x05+8*d);
-	emit_long(s);
+	emit_mem_disp(s, 0);
 }
-LENDFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, IMM s))
+LENDFUNC(NONE,READ,2,raw_mov_b_rm,(W1 d, MEMRW s))
 
 LOWFUNC(NONE,NONE,2,raw_mov_l_ri,(W4 d, IMM s))
 {
@@ -1071,6 +1146,20 @@ LOWFUNC(NONE,NONE,2,raw_mov_l_ri,(W4 d, IMM s))
 	emit_long(s);
 }
 LENDFUNC(NONE,NONE,2,raw_mov_l_ri,(W4 d, IMM s))
+
+#if defined(__x86_64__)
+/* 64-bit immediate, for host pointers */
+LOWFUNC(NONE,NONE,2,raw_mov_q_ri,(W4 d, uintptr_t s))
+{
+	emit_byte(0x48);
+	emit_byte(0xb8+d);
+	emit_long((uae_u32)s);
+	emit_long((uae_u32)(s >> 32));
+}
+LENDFUNC(NONE,NONE,2,raw_mov_q_ri,(W4 d, uintptr_t s))
+#else
+#define raw_mov_q_ri raw_mov_l_ri
+#endif
 
 LOWFUNC(NONE,NONE,2,raw_mov_w_ri,(W2 d, IMM s))
 {
@@ -1091,38 +1180,38 @@ LOWFUNC(RMW,RMW,2,raw_adc_l_mi,(MEMRW d, IMM s))
 {
 	emit_byte(0x81);
 	emit_byte(0x15);
-	emit_long(d);
+	emit_mem_disp(d, 4);
 	emit_long(s);
 }
 LENDFUNC(RMW,RMW,2,raw_adc_l_mi,(MEMRW d, IMM s))
 
-LOWFUNC(WRITE,RMW,2,raw_add_l_mi,(IMM d, IMM s))
+LOWFUNC(WRITE,RMW,2,raw_add_l_mi,(MEMRW d, IMM s))
 {
 	emit_byte(0x81);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 4);
 	emit_long(s);
 }
-LENDFUNC(WRITE,RMW,2,raw_add_l_mi,(IMM d, IMM s))
+LENDFUNC(WRITE,RMW,2,raw_add_l_mi,(MEMRW d, IMM s))
 
-LOWFUNC(WRITE,RMW,2,raw_add_w_mi,(IMM d, IMM s))
+LOWFUNC(WRITE,RMW,2,raw_add_w_mi,(MEMRW d, IMM s))
 {
 	emit_byte(0x66);
 	emit_byte(0x81);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 2);
 	emit_word(s);
 }
-LENDFUNC(WRITE,RMW,2,raw_add_w_mi,(IMM d, IMM s))
+LENDFUNC(WRITE,RMW,2,raw_add_w_mi,(MEMRW d, IMM s))
 
-LOWFUNC(WRITE,RMW,2,raw_add_b_mi,(IMM d, IMM s))
+LOWFUNC(WRITE,RMW,2,raw_add_b_mi,(MEMRW d, IMM s))
 {
 	emit_byte(0x80);
 	emit_byte(0x05);
-	emit_long(d);
+	emit_mem_disp(d, 1);
 	emit_byte(s);
 }
-LENDFUNC(WRITE,RMW,2,raw_add_b_mi,(IMM d, IMM s))
+LENDFUNC(WRITE,RMW,2,raw_add_b_mi,(MEMRW d, IMM s))
 
 LOWFUNC(WRITE,NONE,2,raw_test_l_ri,(R4 d, IMM i))
 {
@@ -1441,19 +1530,44 @@ LOWFUNC(WRITE,RMW,2,raw_sub_l_mi,(MEMRW d, IMM s))
 {
 	emit_byte(0x81);
 	emit_byte(0x2d);
-	emit_long(d);
+	emit_mem_disp(d, 4);
 	emit_long(s);
 }
 LENDFUNC(WRITE,RMW,2,raw_sub_l_mi,(MEMRW d, IMM s))
+
+#if defined(__x86_64__) && !defined(_WIN32) /* LLP64: long is 32 bits on Windows */
+/* 64-bit variant: 'countdown' (pissoff) is a signed long */
+LOWFUNC(WRITE,RMW,2,raw_sub_q_mi,(MEMRW d, IMM s))
+{
+	emit_byte(0x48);
+	emit_byte(0x81);
+	emit_byte(0x2d);
+	emit_mem_disp(d, 4);
+	emit_long(s);
+}
+LENDFUNC(WRITE,RMW,2,raw_sub_q_mi,(MEMRW d, IMM s))
+#else
+#define raw_sub_q_mi raw_sub_l_mi
+#endif
 
 LOWFUNC(WRITE,READ,2,raw_cmp_l_mi,(MEMR d, IMM s))
 {
 	emit_byte(0x81);
 	emit_byte(0x3d);
-	emit_long(d);
+	emit_mem_disp(d, 4);
 	emit_long(s);
 }
 LENDFUNC(WRITE,READ,2,raw_cmp_l_mi,(MEMR d, IMM s))
+
+LOWFUNC(WRITE,READ,2,raw_cmp_w_mi,(MEMR d, IMM s))
+{
+	emit_byte(0x66);
+	emit_byte(0x81);
+	emit_byte(0x3d);
+	emit_mem_disp(d, 2);
+	emit_word(s);
+}
+LENDFUNC(WRITE,READ,2,raw_cmp_w_mi,(MEMR d, IMM s))
 
 LOWFUNC(NONE,NONE,2,raw_xchg_l_rr,(RW4 r1, RW4 r2))
 {
@@ -1481,8 +1595,14 @@ LENDFUNC(WRITE,READ,0,raw_popfl,(void))
 STATIC_INLINE void raw_call_r(R4 r)
 {
 	lopt_emit_all();
+#if defined(__x86_64__) && defined(_WIN32)
+	emit_byte(0x48); emit_byte(0x83); emit_byte(0xec); emit_byte(0x20); /* sub rsp,32: shadow space */
+#endif
 	emit_byte(0xff);
 	emit_byte(0xd0+r);
+#if defined(__x86_64__) && defined(_WIN32)
+	emit_byte(0x48); emit_byte(0x83); emit_byte(0xc4); emit_byte(0x20); /* add rsp,32 */
+#endif
 }
 
 STATIC_INLINE void raw_jmp_r(R4 r)
@@ -1510,18 +1630,21 @@ STATIC_INLINE void raw_jmp_m_indexed(uaecptr base, uae_u32 r, uae_u32 m)
 	emit_long(PTR_TO_UINT32(base));
 }
 
-STATIC_INLINE void raw_jmp_m(uae_u32 base)
+STATIC_INLINE void raw_jmp_m(uintptr_t base)
 {
 	lopt_emit_all();
 	emit_byte(0xff);
 	emit_byte(0x25);
-	emit_long(base);
+	emit_mem_disp(base, 0);
 }
 
 STATIC_INLINE void raw_call(uaecptr t)
 {
 	lopt_emit_all();
 #if defined (__x86_64__)
+#if defined(__x86_64__) && defined(_WIN32)
+	emit_byte(0x48); emit_byte(0x83); emit_byte(0xec); emit_byte(0x20); /* sub rsp,32: Win64 shadow space */
+#endif
 	static uaecptr tgt;
 	tgt = t;
 	if ((tgt >> 32) == (((uaecptr)target) >> 32)) {
@@ -1536,12 +1659,16 @@ STATIC_INLINE void raw_call(uaecptr t)
 		/* Note: We use R8 because the primary 8 registers could
 		 * just have been popped.
 		 */
-		emit_byte(0x45); // Activate Usage of R8
-		raw_mov_l_rm(0,PTR_TO_UINT32(&tgt)); // MOV into R8
-		emit_byte(0x45); // Activate Usage of R8
+		emit_byte(0x49); // REX.WB: MOV R8, imm64 (the old shared static slot was overwritten by every later jump/call)
+		emit_byte(0xb8);
+		emit_long((uae_u32)tgt); emit_long((uae_u32)((uint64_t)tgt >> 32));
+		emit_byte(0x41); // REX.B
 		emit_byte(0xff); // Indirect ...
-		emit_byte(0x10); // ... call R8
+		emit_byte(0xd0); // ... call *%r8
 	}
+#if defined(__x86_64__) && defined(_WIN32)
+	emit_byte(0x48); emit_byte(0x83); emit_byte(0xc4); emit_byte(0x20); /* add rsp,32 */
+#endif
 #else
 	emit_byte(0xe8);
 	emit_long(PTR_OFFSET(target, t) - 4);
@@ -1564,11 +1691,12 @@ STATIC_INLINE void raw_jmp(uaecptr t)
 					- 4);
 	} else {
 		// This problem has to be solved with an indirect jmp
-		emit_byte(0x45); // Activate Usage of R8
-		raw_mov_l_rm(0,PTR_TO_UINT32(&tgt)); // MOV into R8
-		emit_byte(0x45); // Activate Usage of R8
+		emit_byte(0x49); // REX.WB: MOV R8, imm64 (the old shared static slot was overwritten by every later jump/call)
+		emit_byte(0xb8);
+		emit_long((uae_u32)tgt); emit_long((uae_u32)((uint64_t)tgt >> 32));
+		emit_byte(0x41); // REX.B
 		emit_byte(0xff); // Indirect ...
-		emit_byte(0x20); // ... jmp R8
+		emit_byte(0xe0); // ... jmp *%r8
 	}
 #else
 	emit_byte(0xe9);
@@ -1733,6 +1861,7 @@ STATIC_INLINE void raw_inc_sp(int off)
  * Handling mistaken direct memory access                                *
  *************************************************************************/
 
+#ifndef _WIN32
 #ifndef __USE_GNU
 #define __USE_GNU
 #endif
@@ -2134,7 +2263,7 @@ static void vec(int sig, siginfo_t* info, void* _ct)
 #if defined(USE_UDIS86)
 	UDISFN(src_addr, src_addr + 0x20)
 #else
-	write_log(_T("[JIT] No disassembler available, dumping..."))
+	write_log(_T("[JIT] No disassembler available, dumping..."));
 	for (int i = 0; i < 32; i += 0x10) {
 		write_log(_T("[JIT] %08x "), i);
 		for (int j = 0; j < 16; ++j)
@@ -2154,6 +2283,10 @@ static void vec(int sig, siginfo_t* info, void* _ct)
 	signal(SIGSEGV,SIG_DFL);  /* returning here will cause a "real" SEGV */
 }
 #endif // not __APPLE__
+#else /* _WIN32: the exception handler is in retrodep/jit/jit_segv_libretro.c */
+static uae_u8 *veccode;
+#include "jit_segv_libretro.c"
+#endif // not _WIN32
 
 /*************************************************************************
  * Checking for CPU features                                             *
@@ -2632,7 +2765,7 @@ LOWFUNC(NONE,WRITE,2,raw_fmov_mr,(MEMW m, FR r))
 	make_tos(r);
 	emit_byte(0xdd);
 	emit_byte(0x15);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 }
 LENDFUNC(NONE,WRITE,2,raw_fmov_mr,(MEMW m, FR r))
 
@@ -2641,7 +2774,7 @@ LOWFUNC(NONE,WRITE,2,raw_fmov_mr_drop,(MEMW m, FR r))
 	make_tos(r);
 	emit_byte(0xdd);
 	emit_byte(0x1d);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	live.onstack[live.tos]=-1;
 	live.tos--;
 	live.spos[r]=-2;
@@ -2652,7 +2785,7 @@ LOWFUNC(NONE,READ,2,raw_fmov_rm,(FW r, MEMR m))
 {
 	emit_byte(0xdd);
 	emit_byte(0x05);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	tos_make(r);
 }
 LENDFUNC(NONE,READ,2,raw_fmov_rm,(FW r, MEMR m))
@@ -2661,7 +2794,7 @@ LOWFUNC(NONE,READ,2,raw_fmovi_rm,(FW r, MEMR m))
 {
 	emit_byte(0xdb);
 	emit_byte(0x05);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	tos_make(r);
 }
 LENDFUNC(NONE,READ,2,raw_fmovi_rm,(FW r, MEMR m))
@@ -2706,7 +2839,7 @@ LOWFUNC(NONE,WRITE,3,raw_fmovi_mrb,(MEMW m, FR r, double *bounds))
 	/* Store to destination */
 	emit_byte(0xdb);
 	emit_byte(0x1d);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 }
 LENDFUNC(NONE,WRITE,3,raw_fmovi_mrb,(MEMW m, FR r, double *bounds))
 
@@ -2714,7 +2847,7 @@ LOWFUNC(NONE,READ,2,raw_fmovs_rm,(FW r, MEMR m))
 {
 	emit_byte(0xd9);
 	emit_byte(0x05);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	tos_make(r);
 }
 LENDFUNC(NONE,READ,2,raw_fmovs_rm,(FW r, MEMR m))
@@ -2724,7 +2857,7 @@ LOWFUNC(NONE,WRITE,2,raw_fmovs_mr,(MEMW m, FR r))
 	make_tos(r);
 	emit_byte(0xd9);
 	emit_byte(0x15);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 }
 LENDFUNC(NONE,WRITE,2,raw_fmovs_mr,(MEMW m, FR r))
 
@@ -2839,7 +2972,7 @@ LOWFUNC(NONE,WRITE,2,raw_fmov_ext_mr,(MEMW m, FR r))
 
 	emit_byte(0xdb);  /* store and pop it */
 	emit_byte(0x3d);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 }
 LENDFUNC(NONE,WRITE,2,raw_fmov_ext_mr,(MEMW m, FR r))
 
@@ -2848,7 +2981,7 @@ LOWFUNC(NONE,WRITE,2,raw_fmov_ext_mr_drop,(MEMW m, FR r))
 	make_tos(r);
 	emit_byte(0xdb);  /* store and pop it */
 	emit_byte(0x3d);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	live.onstack[live.tos]=-1;
 	live.tos--;
 	live.spos[r]=-2;
@@ -2859,7 +2992,7 @@ LOWFUNC(NONE,READ,2,raw_fmov_ext_rm,(FW r, MEMR m))
 {
 	emit_byte(0xdb);
 	emit_byte(0x2d);
-	emit_long(m);
+	emit_mem_disp(m, 0);
 	tos_make(r);
 }
 LENDFUNC(NONE,READ,2,raw_fmov_ext_rm,(FW r, MEMR m))
