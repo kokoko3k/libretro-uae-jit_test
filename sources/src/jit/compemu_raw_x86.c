@@ -2109,7 +2109,6 @@ static void vec(int sig, siginfo_t* info, void* _ct)
 					}
 				}
 				write_log (_T("[JIT] Handled one access!\n"));
-				fflush(stdout);
 				segvcount++;
 				ctx->uc_mcontext.gregs[REG_EIP] += len;
 			} else {
