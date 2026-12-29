@@ -394,6 +394,18 @@ static void clear_shm (void)
 	}
 }
 
+#if defined(JIT) && defined(__x86_64__)
+static uae_u8 *jit_natmem_kept;
+static uae_u32 jit_natmem_kept_size;
+/* released when the core library is really unloaded */
+static void __attribute__((destructor)) jit_natmem_release(void)
+{
+	if (jit_natmem_kept)
+		munmap(jit_natmem_kept, jit_natmem_kept_size);
+	jit_natmem_kept = NULL;
+}
+#endif
+
 bool preinit_shm (void)
 {
 	uae_u64 total64;
@@ -459,6 +471,12 @@ bool preinit_shm (void)
 	 * start below 2GB (it may end above). Leave the top of the first 2GB to jit_low_alloc(). */
 	{
 		uae_u32 p;
+		/* A game loaded after another one in the same process (RetroArch "load content") finds
+		 * the first area still mapped (nothing releases it): reuse it. */
+		if (jit_natmem_kept) {
+			natmem_offset = jit_natmem_kept;
+			natmem_size = jit_natmem_kept_size;
+		}
 		/* (on Windows the area cannot cover 0x7ffe0000: a smaller one is tried) */
 		while (!natmem_offset) {
 		for (p = 0x10000000; p < 0x40000000; p += 0x08000000) {
@@ -475,6 +493,10 @@ bool preinit_shm (void)
 		if (natmem_offset || natmem_size <= 384 * 1024 * 1024)
 			break;
 		natmem_size -= 128 * 1024 * 1024;
+		}
+		if (natmem_offset) {
+			jit_natmem_kept = natmem_offset;
+			jit_natmem_kept_size = natmem_size;
 		}
 	}
 #endif
