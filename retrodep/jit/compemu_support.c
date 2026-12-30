@@ -5550,9 +5550,19 @@ uae_u32 get_jitted_size(void)
 
 void alloc_cache(void)
 {
+	/* A translation cache of the size that is wanted again is kept and only flushed: every
+	   state restore (RetroArch run-ahead, rewind, load state) runs this again, and a new cache
+	   at every call ends more than 2GB away from popallspace, where the 32 bit displacements
+	   of the generated code can no longer reach it. */
+	static uae_u32 compiled_code_kb;
+	int keep_cache = 0;
+
 	if (compiled_code) {
 		flush_icache_hard(0, 3);
-		cache_free(compiled_code);
+		if (compiled_code_kb == (uae_u32)currprefs.cachesize)
+			keep_cache = 1;
+		else
+			cache_free(compiled_code);
 	}
 
 	if (canbang) {
@@ -5585,7 +5595,8 @@ void alloc_cache(void)
 
 	if (popallspace == NULL)
 		popallspace = cache_alloc (1024);
-	compiled_code = NULL;
+	if (!keep_cache)
+		compiled_code = NULL;
 	if (currprefs.cachesize == 0)
 		return;
 
@@ -5594,6 +5605,7 @@ void alloc_cache(void)
 		if (!compiled_code)
 			currprefs.cachesize/=2;
 	}
+	compiled_code_kb = currprefs.cachesize;
 	if (compiled_code) {
 		max_compile_start=compiled_code+currprefs.cachesize*1024-BYTES_PER_INST;
 		current_compile_p=compiled_code;
