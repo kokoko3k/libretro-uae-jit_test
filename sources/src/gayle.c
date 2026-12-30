@@ -2699,8 +2699,6 @@ static void initide (void)
 	}
 
 	alloc_ide_mem (idedrive, TOTAL_IDE * 2);
-	if (isrestore ())
-		return;
 	for (i = 0; i < TOTAL_IDE; i++) {
 		struct ide_hdf *ide;
 
@@ -2714,8 +2712,11 @@ static void initide (void)
 		ide->regs0 = &idedrive[i * 2 + 0]->regs;
 		ide->pair = idedrive[i * 2 + 0];
 
-		reset_device (ide, true);
+		if (!isrestore ())
+			reset_device (ide, true);
 	}
+	if (isrestore ())
+		return;
 	ide_splitter = 0;
 	if (isdrive (idedrive[2]) || isdrive(idedrive[3])) {
 		ide_splitter = 1;
