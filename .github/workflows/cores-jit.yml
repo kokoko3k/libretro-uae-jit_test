@@ -59,9 +59,9 @@ jobs:
         run: make -j"$(nproc)" HAVE_JIT=1 ${{ matrix.make }} CC="${{ matrix.cc }}" CXX="${{ matrix.cxx }}"
       - name: Collect
         run: |
+          # the library keeps its default file name; the platform is in the name of the zip only
           mkdir -p out
-          ext="${{ matrix.lib }}"; ext="${ext##*.}"
-          cp "${{ matrix.lib }}" "out/puae_libretro-${{ matrix.name }}-jit.$ext"
+          cp "${{ matrix.lib }}" out/
       - uses: actions/upload-artifact@v4
         with:
           name: puae-${{ matrix.name }}-jit
@@ -78,7 +78,7 @@ jobs:
       - name: Collect
         run: |
           mkdir -p out
-          cp libs/arm64-v8a/libretro.so out/puae_libretro-android-arm64-jit.so
+          cp libs/arm64-v8a/libretro.so out/puae_libretro_android.so
       - uses: actions/upload-artifact@v4
         with:
           name: puae-android-arm64-jit
@@ -91,14 +91,21 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: puae-*-jit
           path: assets
-          merge-multiple: true
       - name: Recreate prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # one zip per platform: puae_libretro_<platform>_jit.zip
+          mkdir -p zips
+          for d in assets/*/; do
+            n="$(basename "$d")"; n="${n#puae-}"; n="${n%-jit}"
+            (cd "$d" && zip -9 -q "$GITHUB_WORKSPACE/zips/puae_libretro_${n}_jit.zip" *)
+          done
+          ls -l zips
           gh release delete jit-master-latest --repo "$GITHUB_REPOSITORY" --cleanup-tag -y || true
-          gh release create jit-master-latest assets/* --repo "$GITHUB_REPOSITORY" \
+          gh release create jit-master-latest zips/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease \
             --title "JIT master cores (latest)" \
             --notes "Automatic build of master @ $GITHUB_SHA"
