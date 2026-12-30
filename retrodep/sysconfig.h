@@ -56,6 +56,12 @@
 #define HAVE_MMAN 1
 #endif
 
+#if defined(JIT) && !defined(__cplusplus)
+/* the original jit_abort() in writelog.c calls uae_reset() without declaring it;
+   newer compilers reject an implicit declaration */
+extern void uae_reset (int, int);
+#endif
+
 #define DRIVESOUND
 #define SUPPORT_THREADS
 //#define OPTIMIZED_FLAGS
