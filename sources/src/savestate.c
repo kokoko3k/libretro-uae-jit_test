@@ -833,6 +833,9 @@ bool savestate_restore_finish (void)
 	restore_a2065_finish ();
 #endif
 	restore_cia_finish ();
+#ifdef __LIBRETRO__
+	restore_filesys_finish ();
+#endif
 	restore_debug_memwatch_finish ();
 	savestate_state = 0;
 	init_hz_normal ();

@@ -4905,6 +4905,9 @@ static void exception2_handle (uaecptr addr, uaecptr fault)
 #ifdef __LIBRETRO__
 static int hardboot = 1;
 static int startup = 1;
+/* set by retro_unserialize(): leave m68k_go() as soon as a state has been restored, before the
+   CPU executes anything, so that the machine is exactly in the state that was saved */
+bool libretro_restore_only = false;
 #endif
 
 #ifdef __LIBRETRO__
@@ -5086,6 +5089,12 @@ void m68k_go (int may_quit)
 		if (restored) {
 			restored = 0;
 			savestate_restore_final();
+#ifdef __LIBRETRO__
+			if (libretro_restore_only) {
+				libretro_restore_only = false;
+				return 0;
+			}
+#endif
 		}
 #endif
 

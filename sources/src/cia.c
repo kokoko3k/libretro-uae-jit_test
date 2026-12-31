@@ -1986,7 +1986,9 @@ void restore_cia_finish (void)
 	CIA_update ();
 	CIA_calctimers ();
 	compute_passed_time ();
+#ifndef __LIBRETRO__
 	eventtab[ev_cia].oldcycles -= div10;
+#endif
 	//dumpcia ();
 	DISK_select_set (ciabprb);
 }

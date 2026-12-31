@@ -83,6 +83,7 @@ extern int detected_screen_resolution;
 extern int diwlastword_total;
 extern int diwfirstword_total;
 extern int m68k_go(int may_quit, int resume);
+extern bool libretro_restore_only;
 extern void compute_vsynctime(void);
 extern int nr_units(void);
 
@@ -8858,6 +8859,14 @@ bool retro_unserialize(const void *data_, size_t size)
              *   features - specifically, it disables the audio
              *   callback functionality */
             libretro_runloop_active = false;
+            /* Do the restore at once and stop before the CPU runs, so that the machine is
+             * exactly in the saved state when this function returns (the loop below needs
+             * a vsync to start the restore and then emulates up to the frame end: about
+             * two frames more than the saved state). It stays as the fallback. */
+            libretro_restore_only = true;
+            quit_program = UAE_RESET;
+            restart_pending = m68k_go(1, 1);
+            libretro_restore_only = false;
             while (savestate_state && (frame_counter < max_frames))
             {
                /* Note that retro_deserialize_file will be

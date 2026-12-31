@@ -1146,6 +1146,10 @@ typedef struct _unit {
 } Unit;
 
 static uae_u32 a_uniq, key_uniq;
+#ifdef __LIBRETRO__
+static uae_u32 saved_a_uniq, saved_key_uniq;
+static bool saved_uniq_valid;
+#endif
 
 typedef uaecptr dpacket;
 #define PUT_PCK_RES1(p,v) do { put_long ((p) + dp_Res1, (v)); } while (0)
@@ -8279,8 +8283,26 @@ uae_u8 *restore_filesys_common (uae_u8 *src)
 	filesys_reset2 ();
 	a_uniq = restore_u64 ();
 	key_uniq = restore_u64 ();
+#ifdef __LIBRETRO__
+	saved_a_uniq = a_uniq;
+	saved_key_uniq = key_uniq;
+	saved_uniq_valid = true;
+#endif
 	return src;
 }
+
+#ifdef __LIBRETRO__
+/* Restoring the units creates inodes and so advances the counters;
+   put them back to the values that were saved. */
+void restore_filesys_finish (void)
+{
+	if (saved_uniq_valid) {
+		a_uniq = saved_a_uniq;
+		key_uniq = saved_key_uniq;
+		saved_uniq_valid = false;
+	}
+}
+#endif
 
 uae_u8 *save_filesys (int num, int *len)
 {

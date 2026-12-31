@@ -269,6 +269,12 @@ static uae_u8 magic_sprite_mask = 0xff;
 static int sprite_vblank_endline = VBLANK_SPRITE_PAL;
 
 static unsigned int sprctl[MAX_SPRITES], sprpos[MAX_SPRITES];
+#ifdef __LIBRETRO__
+/* state restore: see custom_prepare() */
+static int restored_hpos;
+static bool restore_prepare;
+static uae_u16 restored_last_custom_value1;
+#endif
 #ifdef AGA
 static uae_u16 sprdata[MAX_SPRITES][4], sprdatb[MAX_SPRITES][4];
 #else
@@ -5807,6 +5813,11 @@ static void do_sprites (int hpos)
 
 static void init_sprites (void)
 {
+#ifdef __LIBRETRO__
+	/* SPRxPOS/SPRxCTL were just loaded from the state file */
+	if (isrestore ())
+		return;
+#endif
 	memset (sprpos, 0, sizeof sprpos);
 	memset (sprctl, 0, sizeof sprctl);
 }
@@ -6811,6 +6822,10 @@ static void hsync_handler_post (bool onvsync)
 	bool ciahsyncs = !(bplcon0 & 2) || ((bplcon0 & 2) && currprefs.genlock && (!currprefs.ntscmode || genlockhtoggle));
 	bool ciavsyncs = !(bplcon0 & 2) || ((bplcon0 & 2) && currprefs.genlock && genlockvtoggle);
 
+#ifdef __LIBRETRO__
+	/* custom_prepare() after a state restore: the CIA state already includes this line's tick */
+	if (!restore_prepare) {
+#endif
 	CIA_hsync_posthandler (ciahsyncs);
 	if (currprefs.cs_ciaatod > 0) {
 		static int cia_hsync;
@@ -6822,6 +6837,9 @@ static void hsync_handler_post (bool onvsync)
 	} else if (currprefs.cs_ciaatod == 0 && onvsync) {
 		CIA_vsync_posthandler (ciavsyncs);
 	}
+#ifdef __LIBRETRO__
+	}
+#endif
 #if 0
 	if (vpos == equ_vblank_endline + 1) {
 		if (lof_current != lof_store) {
@@ -7175,7 +7193,20 @@ void init_eventtab (void)
 void custom_prepare (void)
 {
 	set_hpos ();
+#ifdef __LIBRETRO__
+	/* the state was saved restored_hpos cycles into the line */
+	if (restored_hpos > 0 && restored_hpos < maxhpos) {
+		eventtab[ev_hsync].oldcycles -= restored_hpos * CYCLE_UNIT;
+		eventtab[ev_hsync].evtime -= restored_hpos * CYCLE_UNIT;
+	}
+	restored_hpos = 0;
+	restore_prepare = true;
+#endif
 	hsync_handler_post (true);
+#ifdef __LIBRETRO__
+	restore_prepare = false;
+	last_custom_value1 = restored_last_custom_value1;
+#endif
 }
 
 void custom_reset (bool hardreset, bool keyboardreset)
@@ -7975,7 +8006,11 @@ uae_u8 *restore_custom (uae_u8 *src)
 	RW;						/* 000 BLTDDAT */
 	RW;						/* 002 DMACONR */
 	RW;						/* 004 VPOSR */
+#ifdef __LIBRETRO__
+	restored_hpos = RW & 0xff;	/* 006 VHPOSR, low byte = hpos */
+#else
 	RW;						/* 006 VHPOSR */
+#endif
 	RW;						/* 008 DSKDATR (dummy register) */
 	JOYSET(0, RW);			/* 00A JOY0DAT */
 	JOYSET(1, RW);			/* 00C JOY1DAT */
@@ -8097,6 +8132,9 @@ uae_u8 *restore_custom (uae_u8 *src)
 		currprefs.ntscmode = changed_prefs.ntscmode = i & 1;
 	fmode = RW;				/* 1FC FMODE */
 	last_custom_value1 = RW;/* 1FE ? */
+#ifdef __LIBRETRO__
+	restored_last_custom_value1 = last_custom_value1;
+#endif
 
 	current_colors.borderblank = isbrdblank (-1, bplcon0, bplcon3);
 	DISK_restore_custom (dskpt, dsklen, dskbytr);
