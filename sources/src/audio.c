@@ -2829,3 +2829,57 @@ void devices_update_sound(double clk, double syncadjust)
 	x86_update_sound(clk / syncadjust);
 #endif
 }
+
+#ifdef __LIBRETRO__
+/* The resampling and filter state of the sound output is not part of the Paula state, but
+ * run-ahead restores a state every frame: without it each restored frame starts with a
+ * fresh sample phase and filters. Saved as a chunk of its own ("AENG"); the layout is that
+ * of this build (size-checked), a state with another layout just does without it. */
+struct aeng_snapshot {
+	uae_u32 size;
+	struct audio_channel_data2 data[AUDIO_CHANNELS_PAULA];
+	struct filter_state fs[AUDIO_CHANNELS_PAULA];
+	float next_sample_evtime;
+	int extrasamples;
+};
+static struct aeng_snapshot aeng_pending;
+static bool aeng_have;
+
+uae_u8 *save_audio_engine (int *len, uae_u8 *dstptr)
+{
+	struct aeng_snapshot *a = (struct aeng_snapshot*)(dstptr ? dstptr : xmalloc (uae_u8, sizeof (struct aeng_snapshot)));
+	memset (a, 0, sizeof *a);
+	a->size = sizeof *a;
+	for (int i = 0; i < AUDIO_CHANNELS_PAULA; i++)
+		a->data[i] = audio_channel[i].data;
+	memcpy (a->fs, sound_filter_state, sizeof a->fs);
+	a->next_sample_evtime = next_sample_evtime;
+	a->extrasamples = extrasamples;
+	*len = sizeof *a;
+	return (uae_u8*)a;
+}
+
+uae_u8 *restore_audio_engine (uae_u8 *src, int len)
+{
+	aeng_have = false;
+	if (len == (int)sizeof aeng_pending && ((struct aeng_snapshot*)src)->size == sizeof aeng_pending) {
+		memcpy (&aeng_pending, src, sizeof aeng_pending);
+		aeng_have = true;
+	}
+	return src + len;
+}
+
+/* after the chipset reset that follows the restore has reset the audio */
+void restore_audio_engine_finish (void)
+{
+	if (!aeng_have)
+		return;
+	aeng_have = false;
+	for (int i = 0; i < AUDIO_CHANNELS_PAULA; i++)
+		audio_channel[i].data = aeng_pending.data[i];
+	memcpy (sound_filter_state, aeng_pending.fs, sizeof sound_filter_state);
+	next_sample_evtime = aeng_pending.next_sample_evtime;
+	extrasamples = aeng_pending.extrasamples;
+	last_cycles = get_cycles ();
+}
+#endif

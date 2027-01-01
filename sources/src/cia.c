@@ -1989,6 +1989,21 @@ void restore_cia_finish (void)
 #ifndef __LIBRETRO__
 	eventtab[ev_cia].oldcycles -= div10;
 #endif
+#ifdef __LIBRETRO__
+	{
+		/* The power LED bookkeeping is not in the state file: start it from the restored
+		 * port, or the stale cycle count makes the LED (and the audio filter that follows
+		 * it) flicker after every restore. */
+		uae_u8 v = ciaapra | ~ciaadra;
+		led = (v & 2) ? 0 : 1;
+		led_cycle = get_cycles ();
+		led_cycles_on = led_cycles_off = 0;
+		led_old_brightness = led ? 255 : 0;
+		gui_data.powerled_brightness = led_old_brightness;
+		gui_data.powerled = led;
+		led_filter_audio ();
+	}
+#endif
 	//dumpcia ();
 	DISK_select_set (ciabprb);
 }

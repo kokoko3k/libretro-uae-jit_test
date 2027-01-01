@@ -210,6 +210,9 @@ void save_path_func (uae_u8 **dstp, const TCHAR *from, int type)
 	save_string_func (dstp, from);
 }
 
+#ifdef __LIBRETRO__
+int restore_chunk_len;
+#endif
 uae_u32 restore_u32_func (uae_u8 **dstp)
 {
 	uae_u32 v;
@@ -673,6 +676,10 @@ void restore_state (const TCHAR *filename)
 			end = restore_audio (2, chunk);
 		else if (!_tcscmp (name, _T("AUD3")))
 			end = restore_audio (3, chunk);
+#ifdef __LIBRETRO__
+		else if (!_tcscmp (name, _T("AENG")))
+			end = restore_audio_engine (chunk, len);
+#endif
 		else if (!_tcscmp (name, _T("BLIT")))
 			end = restore_blitter (chunk);
 		else if (!_tcscmp (name, _T("BLTX")))
@@ -716,8 +723,12 @@ void restore_state (const TCHAR *filename)
 #ifdef FILESYS
 		else if (!_tcscmp (name, _T("FSYS")))
 			end = restore_filesys (chunk);
-		else if (!_tcscmp (name, _T("FSYC")))
+		else if (!_tcscmp (name, _T("FSYC"))) {
+#ifdef __LIBRETRO__
+			restore_chunk_len = len;
+#endif
 			end = restore_filesys_common (chunk);
+		}
 #endif
 #ifdef CD32
 		else if (!_tcscmp (name, _T("CD32")))
@@ -818,6 +829,9 @@ bool savestate_restore_finish (void)
 	savestate_file = 0;
 	restore_cpu_finish ();
 	restore_audio_finish ();
+#ifdef __LIBRETRO__
+	restore_audio_engine_finish ();
+#endif
 	restore_disk_finish ();
 	restore_blitter_finish ();
 #ifdef CD32
@@ -1017,6 +1031,12 @@ static int save_state_internal (struct zfile *f, const TCHAR *description, int c
 		save_chunk (f, dst, len, name, 0);
 		xfree (dst);
 	}
+
+#ifdef __LIBRETRO__
+	dst = save_audio_engine (&len, 0);
+	save_chunk (f, dst, len, _T("AENG"), 0);
+	xfree (dst);
+#endif
 
 	dst = save_cia (0, &len, 0);
 	save_chunk (f, dst, len, _T("CIAA"), 0);

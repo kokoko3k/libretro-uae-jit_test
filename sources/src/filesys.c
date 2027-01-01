@@ -1149,6 +1149,7 @@ static uae_u32 a_uniq, key_uniq;
 #ifdef __LIBRETRO__
 static uae_u32 saved_a_uniq, saved_key_uniq;
 static bool saved_uniq_valid;
+static int saved_in_interrupt;
 #endif
 
 typedef uaecptr dpacket;
@@ -8269,6 +8270,9 @@ uae_u8 *save_filesys_common (int *len)
 	save_u32 (2);
 	save_u64 (a_uniq);
 	save_u64 (key_uniq);
+#ifdef __LIBRETRO__
+	save_u32 (filesys_in_interrupt);
+#endif
 	*len = dst - dstbak;
 	return dstbak;
 }
@@ -8286,6 +8290,7 @@ uae_u8 *restore_filesys_common (uae_u8 *src)
 #ifdef __LIBRETRO__
 	saved_a_uniq = a_uniq;
 	saved_key_uniq = key_uniq;
+	saved_in_interrupt = restore_chunk_len >= 24 ? (int)restore_u32 () : 0;
 	saved_uniq_valid = true;
 #endif
 	return src;
@@ -8300,6 +8305,14 @@ void restore_filesys_finish (void)
 		a_uniq = saved_a_uniq;
 		key_uniq = saved_key_uniq;
 		saved_uniq_valid = false;
+		/* The interrupt lock is host state: it has to be as it was when the state was
+		 * saved, not as the emulation running before the restore left it. */
+		while (uae_sem_trywait (&singlethread_int_sem) == 0)
+			;
+		uae_sem_post (&singlethread_int_sem);
+		filesys_in_interrupt = saved_in_interrupt;
+		if (filesys_in_interrupt)
+			uae_sem_trywait (&singlethread_int_sem);
 	}
 }
 #endif
@@ -8313,13 +8326,17 @@ uae_u8 *save_filesys (int num, int *len)
 	ui = &mountinfo.ui[num];
 	if (!ui->open)
 		return NULL;
-	/* not initialized yet, do not save */
-	if ((type == FILESYS_VIRTUAL || type == FILESYS_CD) && ui->self == NULL)
+	/* not initialized yet: only the configuration is saved (version 3), so that the
+	 * restore keeps the unit and the guest can still start it */
+	bool notstarted = (type == FILESYS_VIRTUAL || type == FILESYS_CD) && ui->self == NULL;
+#ifndef __LIBRETRO__
+	if (notstarted)
 		return NULL;
+#endif
 	if (log_filesys)
 		write_log (_T("FS_FILESYS: '%s' '%s'\n"), ui->devname, ui->volname ? ui->volname : _T("<no name>"));
 	dstbak = dst = xmalloc (uae_u8, 100000);
-	save_u32 (2); /* version */
+	save_u32 (notstarted ? 3 : 2); /* version */
 	save_u32 (ui->devno);
 	save_u16 (type);
 	if (type == FILESYS_VIRTUAL || type == FILESYS_CD)
@@ -8342,7 +8359,7 @@ uae_u8 *save_filesys (int num, int *len)
 	save_u8 (ui->readonly);
 	save_u32 (ui->startup);
 	save_u32 (filesys_configdev);
-	if (type == FILESYS_VIRTUAL || type == FILESYS_CD)
+	if ((type == FILESYS_VIRTUAL || type == FILESYS_CD) && !notstarted)
 		dst = save_filesys_virtual (ui, dst);
 	if (type == FILESYS_HARDFILE || type == FILESYS_HARDFILE_RDB)
 		dst = save_filesys_hardfile (ui, dst);
@@ -8358,7 +8375,12 @@ uae_u8 *restore_filesys (uae_u8 *src)
 	uae_u32 startup;
 	struct uaedev_config_info *ci;
 
-	if (restore_u32 () != 2)
+	uae_u32 version = restore_u32 ();
+#ifdef __LIBRETRO__
+	if (version != 2 && version != 3)
+#else
+	if (version != 2)
+#endif
 		return src;
 	devno = restore_u32 ();
 	ui = &mountinfo.ui[devno];
@@ -8402,7 +8424,7 @@ uae_u8 *restore_filesys (uae_u8 *src)
 	}
 	ui->devno = devno;
 	ui->startup = startup;
-	if (type == FILESYS_VIRTUAL || type == FILESYS_CD)
+	if ((type == FILESYS_VIRTUAL || type == FILESYS_CD) && version == 2)
 		src = restore_filesys_virtual (ui, src, devno);
 	write_log (_T("'%s' restored\n"), rootdir);
 end:

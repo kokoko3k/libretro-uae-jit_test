@@ -7198,6 +7198,7 @@ void custom_prepare (void)
 	if (restored_hpos > 0 && restored_hpos < maxhpos) {
 		eventtab[ev_hsync].oldcycles -= restored_hpos * CYCLE_UNIT;
 		eventtab[ev_hsync].evtime -= restored_hpos * CYCLE_UNIT;
+		events_schedule ();
 	}
 	restored_hpos = 0;
 	restore_prepare = true;

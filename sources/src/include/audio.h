@@ -44,6 +44,11 @@ extern void update_cda_sound (float clk);
 extern void led_filter_audio (void);
 extern void set_audio (void);
 extern int audio_activate (void);
+#ifdef __LIBRETRO__
+extern uae_u8 *save_audio_engine (int *len, uae_u8 *dstptr);
+extern uae_u8 *restore_audio_engine (uae_u8 *src, int len);
+extern void restore_audio_engine_finish (void);
+#endif
 extern void audio_deactivate (void);
 extern void audio_vsync (void);
 

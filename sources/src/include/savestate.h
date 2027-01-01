@@ -149,6 +149,7 @@ extern uae_u8 *save_filesys (int num, int *len);
 extern uae_u8 *restore_filesys_common (uae_u8 *src);
 #ifdef __LIBRETRO__
 extern void restore_filesys_finish (void);
+extern int restore_chunk_len;
 #endif
 extern uae_u8 *save_filesys_common (int *len);
 extern int save_filesys_cando(void);
