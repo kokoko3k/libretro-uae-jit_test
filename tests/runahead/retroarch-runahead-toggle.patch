@@ -1,0 +1,17 @@
+diff --git a/runloop.c b/runloop.c
+index 218c2e4..41ef2c3 100644
+--- a/runloop.c
++++ b/runloop.c
+@@ -11518,6 +11518,12 @@ int runloop_iterate(void)
+    uico_driver_state_t           *uico_st = uico_state_get_ptr();
+    settings_t *settings                   = config_get_ptr();
+    runloop_state_t *runloop_st            = &runloop_state;
++   {
++      static int dbg_n;
++      const char *e = getenv("RA_RUNAHEAD_AT");
++      if (e && ++dbg_n == atoi(e))
++         command_event(CMD_EVENT_RUNAHEAD_TOGGLE, NULL);
++   }
+    bool vrr_runloop_enable                = settings->bools.vrr_runloop_enable;
+    retro_time_t current_time;
+ 
